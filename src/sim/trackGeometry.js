@@ -79,9 +79,11 @@ const STUNT_WAYPOINTS = [
   { x: 0.09, y: 0.61, z: 9.50, halfWidth: 1.32 },
 ];
 
-// Snapped directly from assets/kartrider_wkc_r07_japan.glb road surface triangles
+// Snapped directly from assets/kartrider_wkc_r07_japan.glb road surface triangles.
+// At the start straight (Z=-71..-53), the circuit splits around a central divider wall ([128]);
+// waypoints [44]..[47] stay cleanly centered on the wider Left Starting Grid track (wkc_road15).
 const JAPAN_WAYPOINTS = [
-  { x: 89.61, y: 0.88, z: -49.45, halfWidth: 3.10, tag: 'finish' },
+  { x: 89.20, y: 0.88, z: -49.45, halfWidth: 2.95, tag: 'finish' },
   { x: 94.18, y: 0.80, z: -45.77, halfWidth: 2.10 },
   { x: 93.36, y: 0.75, z: -40.61, halfWidth: 2.10 },
   { x: 90.29, y: 0.71, z: -38.07, halfWidth: 2.05 },
@@ -124,11 +126,11 @@ const JAPAN_WAYPOINTS = [
   { x: 55.26, y: 0.97, z: -79.68, halfWidth: 1.90 },
   { x: 59.54, y: 0.97, z: -81.25, halfWidth: 2.25 },
   { x: 65.33, y: 0.97, z: -80.37, halfWidth: 2.55 },
-  { x: 72.20, y: 0.97, z: -78.98, halfWidth: 2.45 },
-  { x: 75.46, y: 0.97, z: -71.14, halfWidth: 3.15 },
-  { x: 80.20, y: 0.97, z: -65.00, halfWidth: 2.55 },
-  { x: 84.50, y: 0.97, z: -58.50, halfWidth: 2.55 },
-  { x: 87.86, y: 0.94, z: -53.35, halfWidth: 2.55 },
+  { x: 71.80, y: 0.97, z: -78.20, halfWidth: 2.40 },
+  { x: 74.40, y: 0.97, z: -71.20, halfWidth: 1.95 },
+  { x: 77.70, y: 0.97, z: -65.00, halfWidth: 1.90 },
+  { x: 81.50, y: 0.97, z: -59.00, halfWidth: 1.90 },
+  { x: 85.00, y: 0.94, z: -53.50, halfWidth: 1.95 },
 ];
 
 export const TRACK_CONFIGS = {
@@ -383,24 +385,25 @@ export class RaceTrack {
   }
 
   generateGridSlots() {
-    const colors = ['#22d3ee', '#f97316', '#ef4444', '#eab308', '#a855f7', '#10b981'];
-    const labels = ['P1 (Pole L)', 'P2 (Row 1 R)', 'P3 (Row 2 L)', 'P4 (Row 2 R)', 'P5 (Row 3 L)', 'P6 (Row 3 R)'];
-    const modelIds = ['coupe', 'hatchback', 'sport', 'suv', 'offroad', 'pickup'];
+    // Place all 10 unique car models in a 2x5 staggered F1 grid cleanly inside Left grid tarmac (wkc_road15)
     const slots = [];
-    for (let i = 0; i < 6; i++) {
-      const backDist = 3.6 + i * 2.15;
+    for (let i = 0; i < CAR_PACK_MODELS.length; i++) {
+      const model = CAR_PACK_MODELS[i];
+      const backDist = 3.5 + i * 1.68;
       const sideSign = i % 2 === 0 ? -1 : 1;
-      const latOff = sideSign * 0.68;
+      const latOff = sideSign * 0.56;
+      const rowNum = Math.floor(i / 2) + 1;
+      const sideLbl = sideSign < 0 ? 'L' : 'R';
       const smp = this.sampleAtS(this.totalLength - backDist);
       slots.push({
         slot: i + 1,
-        carModelId: modelIds[i],
+        carModelId: model.id,
         x: Number((smp.x + smp.nx * latOff).toFixed(2)),
         y: Number(smp.y.toFixed(2)),
         z: Number((smp.z + smp.nz * latOff).toFixed(2)),
         yaw: Math.atan2(-smp.tx, -smp.tz),
-        colorHex: colors[i],
-        label: labels[i],
+        colorHex: model.colorHex,
+        label: i === 0 ? `P1 (Pole ${model.name})` : `P${i + 1} (Row ${rowNum} ${sideLbl})`,
       });
     }
     return slots;
@@ -456,6 +459,11 @@ export class RaceTrack {
         maxY,
         kind: avgY > 0.85 ? 'bridge_rail' : 'fence',
       });
+    }
+
+    if (this.id === 'japan') {
+      // Explicit collision barrier for central divider wall separating Left starting grid and Right bypass lane
+      addBarrier({ x1: 76.44, z1: -71.29, x2: 87.95, z2: -52.82, minY: 0.75, maxY: 1.85, kind: 'fence' });
     }
 
     if (this.hasJump) {

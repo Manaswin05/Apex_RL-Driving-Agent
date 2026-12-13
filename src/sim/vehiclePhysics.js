@@ -33,6 +33,8 @@ export function createInitialVehicleState(id, slot, x, y, z, yaw, track, carMode
     lateralSpeed: 0,
     slipIntensity: 0,
     suspensionCompression: 0,
+    throttleInput: 0,
+    brakeInput: 0,
     lastImpactImpulse: 0,
     crashed: false,
     offTrack: false,
@@ -80,6 +82,8 @@ export function stepVehiclePhysics(car, input, track, dt, cfg = track.physicsCon
 
   const throttle = clamp(input.throttle, 0, 1);
   const brake = clamp(input.brake, 0, 1);
+  car.throttleInput = throttle;
+  car.brakeInput = brake;
 
   const fx = -Math.sin(car.yaw);
   const fz = -Math.cos(car.yaw);

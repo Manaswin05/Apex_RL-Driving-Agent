@@ -1,5 +1,5 @@
 import { computeVehicleSensors } from './sensors.js';
-import { DEFAULT_CAR_MODEL } from './trackGeometry.js';
+import { CAR_PACK_MODELS, DEFAULT_CAR_MODEL } from './trackGeometry.js';
 import {
   clamp,
   createInitialVehicleState,
@@ -65,20 +65,18 @@ export class RaceEnvironment {
       this.config.heroCarModel || heroSpawn.carModelId
     );
 
-    const rivalModels = ['coupe', 'sedan', 'hatchback', 'suv', 'offroad', 'pickup', 'wagon', 'compact'].filter(
-      (m) => m !== this.config.heroCarModel
-    );
+    const allPackIds = CAR_PACK_MODELS.map((m) => m.id).filter((m) => m !== this.config.heroCarModel);
 
     this.rivals = [];
     this.rivalPersonalities = [];
     const baseMult = DIFFICULTY_SPEED_MULT[this.config.rivalDifficulty] ?? 0.87;
+    const totalRivals = Math.max(1, slots.length - 1);
     let rIdx = 0;
     for (let i = 0; i < slots.length; i++) {
       if (i === heroSlotIdx) continue;
       const sp = slots[i];
-      const modelId = sp.carModelId && sp.carModelId !== this.config.heroCarModel
-        ? sp.carModelId
-        : rivalModels[rIdx % rivalModels.length];
+      // Assign every rival a distinct model from CAR_PACK_MODELS when racing a 10-car pack
+      const modelId = allPackIds[rIdx % allPackIds.length];
       const car = createInitialVehicleState(
         `rival_${sp.slot}`,
         sp.slot,
@@ -90,10 +88,10 @@ export class RaceEnvironment {
         modelId
       );
       this.rivals.push(car);
-      const spread = (rIdx - 2) * 0.032;
+      const centerNorm = (rIdx - (totalRivals - 1) * 0.5) / Math.max(1, totalRivals * 0.5);
       this.rivalPersonalities.push({
-        speedScale: clamp(baseMult + spread, 0.60, 1.03),
-        laneOffset: rIdx % 2 === 0 ? -0.26 : 0.26,
+        speedScale: clamp(baseMult + centerNorm * 0.08, 0.62, 1.03),
+        laneOffset: (rIdx % 3 === 0 ? -0.28 : rIdx % 3 === 1 ? 0.28 : 0.0),
       });
       rIdx++;
     }

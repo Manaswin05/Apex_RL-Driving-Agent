@@ -235,6 +235,9 @@ function MinimapWidget({ track, hero, rivals, crashes }) {
             strokeWidth={0.95 * sc}
           />
         )}
+        {track.id === 'japan' && (
+          <line x1="76.44" y1="-71.29" x2="87.95" y2="-52.82" stroke="#f59e0b" strokeWidth={0.65 * sc} strokeDasharray={`${1.2 * sc} ${0.7 * sc}`} />
+        )}
         {crashes.slice(-25).map((c, idx) => (
           <circle key={`cr_${idx}`} cx={c.x} cy={c.z} r={0.55 * sc} fill="rgba(239,68,68,0.55)" />
         ))}
@@ -541,7 +544,7 @@ export function SimulationPage() {
           <div className="metric-chip">
             <span className="lbl">Position</span>
             <span className="val" style={{ color: hero?.rank === 1 ? '#10b981' : '#22d3ee' }}>
-              P{hero?.rank ?? heroSlot} / 6
+              P{hero?.rank ?? heroSlot} / {standings.length || track.startingSlots.length}
             </span>
           </div>
           <div className="metric-chip">
@@ -710,6 +713,7 @@ export function SimulationPage() {
             <div className="btn-row">
               {[
                 ['chase', 'Chase'],
+                ['tv', 'TV Cam'],
                 ['hood', 'Hood'],
                 ['drone', 'Drone'],
                 ['orbit', 'Orbit'],
@@ -771,17 +775,18 @@ export function SimulationPage() {
               {(snap?.simTime ?? 0).toFixed(1)}s
             </span>
           </div>
-          <div className="standings-list">
+          <div className="standings-list" style={{ maxHeight: 220, overflowY: 'auto' }}>
             {standings.map((car) => {
               const isHero = car.id === 'hero';
               const pct = Math.max(0, Math.min(100, Math.round(car.lapProgress * 100)));
+              const modelLabel = CAR_PACK_MODELS.find((m) => m.id === car.carModelId)?.name?.split(' ').pop() || `#${car.slot}`;
               return (
                 <div key={car.id} className={`standing-row ${isHero ? 'hero-row' : ''}`}>
-                  <span style={{ width: 22, fontWeight: 700, color: car.rank === 1 ? '#10b981' : '#94a3b8' }}>
+                  <span style={{ width: 26, fontWeight: 700, color: car.rank === 1 ? '#10b981' : '#94a3b8' }}>
                     P{car.rank}
                   </span>
                   <span style={{ flex: 1, fontWeight: isHero ? 700 : 500, color: isHero ? '#22d3ee' : '#e2e8f0' }}>
-                    {isHero ? 'NN HERO' : `RIVAL #${car.slot}`}
+                    {isHero ? `NN HERO (${modelLabel})` : `${modelLabel} · #${car.slot}`}
                   </span>
                   <span
                     style={{

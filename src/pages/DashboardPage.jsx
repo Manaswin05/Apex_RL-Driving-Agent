@@ -263,6 +263,9 @@ function SpatialCrashHeatmap({ episodes, trackId = DEFAULT_TRACK_ID }) {
           strokeWidth={1.0 * sc}
         />
       )}
+      {track.id === 'japan' && (
+        <line x1="76.44" y1="-71.29" x2="87.95" y2="-52.82" stroke="#f59e0b" strokeWidth={0.65 * sc} strokeDasharray={`${1.2 * sc} ${0.7 * sc}`} />
+      )}
       {track.hasJump && (
         <rect
           x="-6.9"

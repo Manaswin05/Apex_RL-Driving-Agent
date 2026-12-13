@@ -217,6 +217,15 @@ function extractCarPackTemplates(carPackScene, targetScale = 0.22) {
     const bodyMatrix = new THREE.Matrix4().multiplyMatrices(mScale, new THREE.Matrix4().multiplyMatrices(mRot, mTrans));
 
     const bodyParts = cloneTransformedParts(bEntry.node, bodyMatrix);
+    const localBox = new THREE.Box3();
+    for (const part of bodyParts) {
+      part.geometry.computeBoundingBox();
+      if (part.geometry.boundingBox) localBox.union(part.geometry.boundingBox);
+    }
+    const halfW = Math.max(0.14, 0.5 * (localBox.max.x - localBox.min.x));
+    const rearZ = localBox.max.z;
+    const tailY = Math.max(0.10, localBox.min.y + 0.38 * (localBox.max.y - localBox.min.y));
+    const exhaustY = Math.max(0.05, localBox.min.y + 0.04);
 
     const transformedWheels = myWheels.map((w) => {
       const localHub = w.center.clone().applyMatrix4(bodyMatrix);
@@ -250,6 +259,7 @@ function extractCarPackTemplates(carPackScene, targetScale = 0.22) {
       id: spec.id,
       bodyParts,
       wheels,
+      bounds: { halfW, rearZ, tailY, exhaustY },
     };
   }
 
@@ -263,6 +273,12 @@ function VehicleRig({ template, carRefGetter, isHero = false, isGhost = false, r
   const steerFRRef = useRef();
   const spinRefs = useRef({ FL: null, FR: null, RL: null, RR: null });
   const ringRef = useRef();
+  const brakeLRef = useRef();
+  const brakeRRef = useRef();
+  const exhaustLRef = useRef();
+  const exhaustRRef = useRef();
+  const smokeLRef = useRef();
+  const smokeRRef = useRef();
 
   const ghostMat = useMemo(() => {
     if (!isGhost) return null;
@@ -277,7 +293,7 @@ function VehicleRig({ template, carRefGetter, isHero = false, isGhost = false, r
     });
   }, [isGhost]);
 
-  useFrame(() => {
+  useFrame((state) => {
     const st = carRefGetter();
     const root = rootRef.current;
     if (!root || !st) return;
@@ -303,9 +319,45 @@ function VehicleRig({ template, carRefGetter, isHero = false, isGhost = false, r
     if (ringRef.current) {
       ringRef.current.material.color.set(st.crashed ? '#ef4444' : st.grounded ? '#22d3ee' : '#a855f7');
     }
+
+    if (!isGhost) {
+      const braking = st.brakeInput > 0.12 || st.crashed || st.finished;
+      for (const bMesh of [brakeLRef.current, brakeRRef.current]) {
+        if (!bMesh) continue;
+        bMesh.material.opacity = braking ? 0.96 : 0.32;
+        const bs = braking ? 1.35 : 0.85;
+        bMesh.scale.set(bs, bs, 1);
+      }
+
+      const boosting = !st.crashed && !st.finished && st.throttleInput > 0.58 && st.forwardSpeed > 3.2;
+      const pulse = 0.72 + 0.32 * Math.sin(state.clock.elapsedTime * 38 + (st.slot || 0));
+      for (const exMesh of [exhaustLRef.current, exhaustRRef.current]) {
+        if (!exMesh) continue;
+        exMesh.visible = boosting;
+        if (boosting) {
+          exMesh.scale.set(0.85, 0.85, pulse * 1.4);
+          exMesh.material.opacity = 0.75 * pulse;
+        }
+      }
+
+      const drifting = !st.crashed && st.grounded && st.slipIntensity > 0.18;
+      for (const smMesh of [smokeLRef.current, smokeRRef.current]) {
+        if (!smMesh) continue;
+        smMesh.visible = drifting;
+        if (drifting) {
+          const sScale = 0.75 + st.slipIntensity * 1.1 + 0.15 * Math.sin(state.clock.elapsedTime * 28);
+          smMesh.scale.set(sScale, sScale, sScale);
+          smMesh.material.opacity = Math.min(0.45, st.slipIntensity * 0.48);
+        }
+      }
+    }
   });
 
   if (!template) return null;
+
+  const bnd = template.bounds || { halfW: 0.18, rearZ: 0.44, tailY: 0.14, exhaustY: 0.06 };
+  const rlHub = template.wheels.RL?.hub || [-0.16, 0.07, 0.28];
+  const rrHub = template.wheels.RR?.hub || [0.16, 0.07, 0.28];
 
   const renderWheelGroup = (key, steerRef) => {
     const wData = template.wheels[key];
@@ -344,7 +396,49 @@ function VehicleRig({ template, carRefGetter, isHero = false, isGhost = false, r
             receiveShadow={!isGhost}
           />
         ))}
+        {!isGhost && (
+          <>
+            <mesh ref={brakeLRef} position={[-bnd.halfW * 0.62, bnd.tailY, bnd.rearZ + 0.004]}>
+              <boxGeometry args={[0.06, 0.032, 0.015]} />
+              <meshBasicMaterial color="#ff2a3c" transparent opacity={0.35} />
+            </mesh>
+            <mesh ref={brakeRRef} position={[bnd.halfW * 0.62, bnd.tailY, bnd.rearZ + 0.004]}>
+              <boxGeometry args={[0.06, 0.032, 0.015]} />
+              <meshBasicMaterial color="#ff2a3c" transparent opacity={0.35} />
+            </mesh>
+            <mesh
+              ref={exhaustLRef}
+              position={[-bnd.halfW * 0.30, bnd.exhaustY, bnd.rearZ + 0.035]}
+              rotation={[Math.PI / 2, 0, 0]}
+              visible={false}
+            >
+              <coneGeometry args={[0.022, 0.09, 8]} />
+              <meshBasicMaterial color={isHero ? '#22d3ee' : '#f97316'} transparent opacity={0.7} />
+            </mesh>
+            <mesh
+              ref={exhaustRRef}
+              position={[bnd.halfW * 0.30, bnd.exhaustY, bnd.rearZ + 0.035]}
+              rotation={[Math.PI / 2, 0, 0]}
+              visible={false}
+            >
+              <coneGeometry args={[0.022, 0.09, 8]} />
+              <meshBasicMaterial color={isHero ? '#22d3ee' : '#f97316'} transparent opacity={0.7} />
+            </mesh>
+          </>
+        )}
       </group>
+      {!isGhost && (
+        <>
+          <mesh ref={smokeLRef} position={[rlHub[0], 0.04, rlHub[2] + 0.09]} visible={false}>
+            <sphereGeometry args={[0.055, 8, 8]} />
+            <meshBasicMaterial color="#e2e8f0" transparent opacity={0.3} depthWrite={false} />
+          </mesh>
+          <mesh ref={smokeRRef} position={[rrHub[0], 0.04, rrHub[2] + 0.09]} visible={false}>
+            <sphereGeometry args={[0.055, 8, 8]} />
+            <meshBasicMaterial color="#e2e8f0" transparent opacity={0.3} depthWrite={false} />
+          </mesh>
+        </>
+      )}
       {renderWheelGroup('FL', steerFLRef)}
       {renderWheelGroup('FR', steerFRRef)}
       {renderWheelGroup('RL', null)}
@@ -492,6 +586,11 @@ function CameraRig({ envRef, cameraMode, trackConfig }) {
       const distBack = (camCfg.chaseBack ?? 2.5) + Math.min(0.95, Math.abs(h.forwardSpeed) * 0.06);
       desiredPos.set(h.x - fx * distBack, h.y + (camCfg.chaseUp ?? 1.15), h.z - fz * distBack);
       desiredLook.set(h.x + fx * (camCfg.lookAhead ?? 2.2), h.y + 0.38, h.z + fz * (camCfg.lookAhead ?? 2.2));
+    } else if (cameraMode === 'tv') {
+      const ang = state.clock.elapsedTime * 0.18;
+      const dist = trackConfig.id === 'japan' ? 6.5 : 4.8;
+      desiredPos.set(h.x + Math.cos(ang) * dist, h.y + 2.8, h.z + Math.sin(ang) * dist);
+      desiredLook.set(h.x + fx * 1.4, h.y + 0.35, h.z + fz * 1.4);
     } else if (cameraMode === 'hood') {
       desiredPos.set(h.x + fx * 0.14, h.y + 0.44, h.z + fz * 0.14);
       desiredLook.set(h.x + fx * 5.0, h.y + 0.28 + Math.sin(h.pitch) * 1.5, h.z + fz * 5.0);
@@ -506,6 +605,12 @@ function CameraRig({ envRef, cameraMode, trackConfig }) {
         h.z * 0.55 + cz * 0.45 + Math.cos(t) * radius
       );
       desiredLook.set(h.x * 0.6 + cx * 0.4, 1.0, h.z * 0.6 + cz * 0.4);
+    }
+
+    const targetFov = cameraMode === 'chase' || cameraMode === 'hood' ? 48 + Math.min(7.5, Math.abs(h.forwardSpeed) * 0.48) : 48;
+    if (Math.abs(camera.fov - targetFov) > 0.05) {
+      camera.fov += (targetFov - camera.fov) * Math.min(1, 6 * dt);
+      camera.updateProjectionMatrix();
     }
 
     const alpha = 1 - Math.exp(-9.0 * dt);
@@ -615,23 +720,23 @@ function RaceWorld({
       : packTemplates[activeHeroModel] || packTemplates.sport || Object.values(packTemplates)[0];
 
   const slots = envRef.current?.track?.startingSlots || trackConfig.startingSlots || [];
-  const fallbackRivalModels = useMemo(
-    () =>
-      ['coupe', 'sedan', 'hatchback', 'suv', 'offroad', 'pickup'].filter((m) => m !== activeHeroModel),
+  const allPackIds = useMemo(
+    () => CAR_PACK_MODELS.map((m) => m.id).filter((m) => m !== activeHeroModel),
     [activeHeroModel]
   );
   const rivalSlots = useMemo(() => {
+    const fallbackPool = Object.values(packTemplates);
     return slots
       .filter((s) => s.slot !== activeHeroSlot)
       .map((s, idx) => {
+        const modelId = allPackIds[idx % allPackIds.length];
         const tmpl =
           activeHeroModel === 'f1_legacy' && legacyTemplates[s.slot]
             ? legacyTemplates[s.slot]
-            : packTemplates[s.carModelId !== activeHeroModel ? s.carModelId : fallbackRivalModels[idx % fallbackRivalModels.length]] ||
-              Object.values(packTemplates)[idx % Math.max(1, Object.values(packTemplates).length)];
-        return { idx, slot: s.slot, template: tmpl };
+            : packTemplates[modelId] || fallbackPool[idx % Math.max(1, fallbackPool.length)];
+        return { idx, slot: s.slot, modelId, template: tmpl };
       });
-  }, [slots, activeHeroSlot, activeHeroModel, packTemplates, legacyTemplates, fallbackRivalModels]);
+  }, [slots, activeHeroSlot, activeHeroModel, packTemplates, legacyTemplates, allPackIds]);
 
   const ghostSlots = useMemo(() => [0, 1, 2, 3, 4], []);
   const isJapan = trackConfig.id === 'japan';
