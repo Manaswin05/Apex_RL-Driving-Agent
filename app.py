@@ -54,10 +54,10 @@ def save_state(state):
 def serve_assets(filename):
     # Serve 3D GLB assets from ./assets and built JS/CSS bundles from ./dist/assets
     if (ASSETS_DIR / filename).is_file():
-        return send_from_directory(ASSETS_DIR, filename)
+        return send_from_directory(ASSETS_DIR, filename, max_age=86400)
     dist_assets = DIST_DIR / "assets"
     if (dist_assets / filename).is_file():
-        return send_from_directory(dist_assets, filename)
+        return send_from_directory(dist_assets, filename, max_age=86400)
     return jsonify({"error": f"Asset '{filename}' not found"}), 404
 
 
@@ -133,9 +133,10 @@ def serve_spa(path):
             return send_from_directory(DIST_DIR, path)
         index_file = DIST_DIR / "index.html"
         if index_file.exists():
-            return send_from_directory(DIST_DIR, "index.html")
+            return send_from_directory(DIST_DIR, "index.html", max_age=0)
     return jsonify({
         "service": "APEX-RL Flask Backend",
+        "distDirExists": DIST_DIR.exists(),
         "frontend_dev": "http://127.0.0.1:5173",
         "endpoints": [
             "/api/health",
