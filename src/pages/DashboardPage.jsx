@@ -12,7 +12,7 @@ import {
   Trash2,
   Zap,
 } from 'lucide-react';
-import { RaceTrack } from '../sim/trackGeometry.js';
+import { DEFAULT_TRACK_ID, RaceTrack, TRACK_CONFIGS } from '../sim/trackGeometry.js';
 import { trainingStore } from '../store/trainingStore.js';
 
 function outcomeBadge(outcome) {
@@ -235,30 +235,46 @@ function EraBreakdownChart({ episodes }) {
   );
 }
 
-function SpatialCrashHeatmap({ episodes }) {
-  const track = useMemo(() => new RaceTrack(), []);
+function SpatialCrashHeatmap({ episodes, trackId = DEFAULT_TRACK_ID }) {
+  const track = useMemo(() => new RaceTrack(trackId), [trackId]);
   const pathData = useMemo(() => {
     const pts = track.samples.filter((_, idx) => idx % 3 === 0);
     return pts.map((p, i) => `${i === 0 ? 'M' : 'L'} ${p.x.toFixed(2)} ${p.z.toFixed(2)}`).join(' ') + ' Z';
   }, [track]);
 
-  const crashes = episodes.filter((e) => e.crashX !== undefined);
+  const vb = track.config.viewBox;
+  const sc = vb.width / 41;
+  const s0 = track.samples[0];
+  const flW = s0 ? s0.halfWidth : 1.5;
+
+  const crashes = episodes.filter((e) => e.crashX !== undefined && (e.trackId || 'stunt') === track.id);
 
   return (
-    <svg viewBox="-21 -23 41 44" style={{ width: '100%', maxHeight: 280, display: 'block' }}>
-      <path d={pathData} fill="none" stroke="rgba(148,163,184,0.22)" strokeWidth="2.8" strokeLinejoin="round" />
-      <path d={pathData} fill="none" stroke="rgba(226,232,240,0.6)" strokeWidth="0.6" strokeLinejoin="round" />
-      <line x1="-1.4" y1="4.61" x2="1.6" y2="4.61" stroke="#10b981" strokeWidth="1" />
-      <rect
-        x="-6.9"
-        y="4.8"
-        width="9.0"
-        height="3.2"
-        fill="rgba(168,85,247,0.16)"
-        stroke="#a855f7"
-        strokeWidth="0.3"
-        strokeDasharray="0.8 0.6"
-      />
+    <svg viewBox={`${vb.minX} ${vb.minZ} ${vb.width} ${vb.height}`} style={{ width: '100%', maxHeight: 280, display: 'block' }}>
+      <path d={pathData} fill="none" stroke="rgba(148,163,184,0.22)" strokeWidth={2.8 * sc} strokeLinejoin="round" />
+      <path d={pathData} fill="none" stroke="rgba(226,232,240,0.6)" strokeWidth={0.6 * sc} strokeLinejoin="round" />
+      {s0 && (
+        <line
+          x1={s0.x - s0.nx * flW}
+          y1={s0.z - s0.nz * flW}
+          x2={s0.x + s0.nx * flW}
+          y2={s0.z + s0.nz * flW}
+          stroke="#10b981"
+          strokeWidth={1.0 * sc}
+        />
+      )}
+      {track.hasJump && (
+        <rect
+          x="-6.9"
+          y="4.8"
+          width="9.0"
+          height="3.2"
+          fill="rgba(168,85,247,0.16)"
+          stroke="#a855f7"
+          strokeWidth="0.3"
+          strokeDasharray="0.8 0.6"
+        />
+      )}
       {crashes.map((c, idx) => {
         const isRecent = idx >= crashes.length - 15;
         return (
@@ -266,7 +282,7 @@ function SpatialCrashHeatmap({ episodes }) {
             key={idx}
             cx={c.crashX}
             cy={c.crashZ}
-            r={isRecent ? 0.72 : 0.5}
+            r={(isRecent ? 0.72 : 0.5) * sc}
             fill={c.outcome === 'OFF_TRACK' ? 'rgba(245,158,11,0.58)' : 'rgba(239,68,68,0.62)'}
           />
         );
@@ -327,6 +343,7 @@ export function DashboardPage() {
   const [episodes, setEpisodes] = useState(() => trainingStore.episodes);
   const [checkpoints, setCheckpoints] = useState(() => trainingStore.checkpoints);
   const [filter, setFilter] = useState('ALL');
+  const [selectedTrack, setSelectedTrack] = useState(() => trainingStore.config.trackId || DEFAULT_TRACK_ID);
 
   useEffect(() => {
     const unsub = trainingStore.subscribe(() => {
@@ -343,13 +360,22 @@ export function DashboardPage() {
     };
   }, []);
 
+  const scopedEpisodes = useMemo(() => {
+    if (selectedTrack === 'all') return episodes;
+    return episodes.filter((e) => (e.trackId || 'stunt') === selectedTrack);
+  }, [episodes, selectedTrack]);
+
+  const activeTrackCfg = TRACK_CONFIGS[selectedTrack === 'all' ? DEFAULT_TRACK_ID : selectedTrack] || TRACK_CONFIGS.japan;
+
   const kpis = useMemo(() => {
-    const n = episodes.length;
+    const n = scopedEpisodes.length;
     if (n === 0) {
       return {
         total: 0,
         winRate: 0,
         recentWinRate: 0,
+        lapRate: 0,
+        lapTotal: 0,
         jumpRate: 0,
         jumpTotal: 0,
         bestLap: null,
@@ -362,21 +388,23 @@ export function DashboardPage() {
         updates: 0,
       };
     }
-    const wins = episodes.filter((e) => e.outcome === 'WIN_1ST');
-    const recent = episodes.slice(-20);
+    const wins = scopedEpisodes.filter((e) => e.outcome === 'WIN_1ST');
+    const recent = scopedEpisodes.slice(-20);
     const recentWins = recent.filter((e) => e.outcome === 'WIN_1ST').length;
-    const jumpAttempts = episodes.filter((e) => e.jumpAttempted);
-    const jumpClears = episodes.filter((e) => e.jumpCleared);
-    const finished = episodes.filter((e) => e.outcome === 'WIN_1ST' || e.outcome === 'NOT_FIRST');
+    const jumpAttempts = scopedEpisodes.filter((e) => e.jumpAttempted);
+    const jumpClears = scopedEpisodes.filter((e) => e.jumpCleared);
+    const finished = scopedEpisodes.filter((e) => e.outcome === 'WIN_1ST' || e.outcome === 'NOT_FIRST');
     const bestLap = finished.length ? Math.min(...finished.map((e) => e.durationSec)) : null;
-    const peakSpeed = Math.max(...episodes.map((e) => e.maxSpeed));
+    const peakSpeed = Math.max(...scopedEpisodes.map((e) => e.maxSpeed));
     const recentMeanRew = recent.reduce((s, e) => s + e.totalReward, 0) / recent.length;
 
-    const pct = (o) => ((episodes.filter((e) => e.outcome === o).length / n) * 100).toFixed(1);
+    const pct = (o) => ((scopedEpisodes.filter((e) => e.outcome === o).length / n) * 100).toFixed(1);
     return {
       total: n,
       winRate: ((wins.length / n) * 100).toFixed(1),
       recentWinRate: ((recentWins / recent.length) * 100).toFixed(0),
+      lapRate: ((finished.length / n) * 100).toFixed(1),
+      lapTotal: finished.length,
       jumpRate: jumpAttempts.length ? ((jumpClears.length / jumpAttempts.length) * 100).toFixed(0) : '0',
       jumpTotal: jumpClears.length,
       bestLap,
@@ -386,15 +414,15 @@ export function DashboardPage() {
       offPct: pct('OFF_TRACK'),
       not1Pct: pct('NOT_FIRST'),
       stallPct: pct('STALL'),
-      updates: episodes[n - 1]?.policyUpdateCount ?? 0,
+      updates: scopedEpisodes[n - 1]?.policyUpdateCount ?? 0,
     };
-  }, [episodes]);
+  }, [scopedEpisodes]);
 
   const filteredEpisodes = useMemo(() => {
-    const rev = [...episodes].reverse();
+    const rev = [...scopedEpisodes].reverse();
     if (filter === 'ALL') return rev.slice(0, 80);
     return rev.filter((e) => e.outcome === filter).slice(0, 80);
-  }, [episodes, filter]);
+  }, [scopedEpisodes, filter]);
 
   return (
     <div className="dash-page">
@@ -415,6 +443,22 @@ export function DashboardPage() {
         </div>
 
         <div className="btn-row">
+          <div className="nav-pills" style={{ padding: 2 }}>
+            {[
+              ['japan', 'WKC Japan'],
+              ['stunt', 'Stunt Track'],
+              ['all', 'All Tracks'],
+            ].map(([tid, lbl]) => (
+              <button
+                key={tid}
+                className={`nav-pill ${selectedTrack === tid ? 'active' : ''}`}
+                style={{ border: 'none', background: selectedTrack === tid ? undefined : 'transparent' }}
+                onClick={() => setSelectedTrack(tid)}
+              >
+                {lbl}
+              </button>
+            ))}
+          </div>
           <button className="btn" onClick={() => trainingStore.hydrateFromServer(false)}>
             <RefreshCw size={13} /> Sync Now
           </button>
@@ -450,13 +494,17 @@ export function DashboardPage() {
 
           <div className="kpi-card">
             <div className="kpi-title">
-              <span>Ramp Jump Success</span>
+              <span>{activeTrackCfg.hasJump ? 'Ramp Jump Success' : 'Full Lap Completion'}</span>
               <Zap size={14} color="#a855f7" />
             </div>
             <div className="kpi-val" style={{ color: '#d8b4fe' }}>
-              {kpis.jumpRate}%
+              {activeTrackCfg.hasJump ? `${kpis.jumpRate}%` : `${kpis.lapRate}%`}
             </div>
-            <div className="kpi-sub">{kpis.jumpTotal} total clean air crossings</div>
+            <div className="kpi-sub">
+              {activeTrackCfg.hasJump
+                ? `${kpis.jumpTotal} total clean air crossings`
+                : `${kpis.lapTotal} full laps completed`}
+            </div>
           </div>
 
           <div className="kpi-card">
@@ -505,7 +553,7 @@ export function DashboardPage() {
             <div className="dash-card-sub">
               Tracks transition from clueless Episode 1 failures through corner mastery, ramp jumps, and 1st-place victories.
             </div>
-            <RewardProgressChart episodes={episodes} />
+            <RewardProgressChart episodes={scopedEpisodes} />
           </div>
 
           <div className="dash-card">
@@ -513,7 +561,7 @@ export function DashboardPage() {
               <span>Outcome Evolution Across Training Eras</span>
             </div>
             <div className="dash-card-sub">Failure penalty shift from Crash/Stall → Not 1st → 1st Place Win.</div>
-            <EraBreakdownChart episodes={episodes} />
+            <EraBreakdownChart episodes={scopedEpisodes} />
           </div>
         </section>
 
@@ -525,7 +573,7 @@ export function DashboardPage() {
             <div className="dash-card-sub">
               Gaussian exploration std/entropy convergence and value-function prediction error.
             </div>
-            <LossEntropyChart episodes={episodes} />
+            <LossEntropyChart episodes={scopedEpisodes} />
 
             <div style={{ marginTop: 16, paddingTop: 14, borderTop: '1px solid var(--border-subtle)' }}>
               <div
@@ -543,7 +591,7 @@ export function DashboardPage() {
               <div className="btn-row">
                 {[
                   ['ep1_clueless', 'Ep 1 Clueless'],
-                  ['first_jump', 'First Jump Clear'],
+                  [activeTrackCfg.hasJump ? 'first_jump' : 'first_lap', activeTrackCfg.hasJump ? 'First Jump Clear' : 'First Full Lap'],
                   ['first_win', 'First 1st-Place Win'],
                   ['best_policy', 'Best Return Policy'],
                 ].map(([k, lbl]) => {
@@ -569,11 +617,13 @@ export function DashboardPage() {
 
           <div className="dash-card">
             <div className="dash-card-title">
-              <span>Spatial Crash & Off-Track Heatmap</span>
-              <span style={{ fontSize: '0.72rem', color: '#a855f7' }}>Purple = Jump Gap</span>
+              <span>Spatial Crash & Off-Track Heatmap ({activeTrackCfg.name})</span>
+              <span style={{ fontSize: '0.72rem', color: activeTrackCfg.hasJump ? '#a855f7' : '#22d3ee' }}>
+                {activeTrackCfg.hasJump ? 'Purple = Jump Gap' : 'Green = Finish Line'}
+              </span>
             </div>
             <div className="dash-card-sub">Exact coordinates where the NN crashed (red) or left the road (amber).</div>
-            <SpatialCrashHeatmap episodes={episodes} />
+            <SpatialCrashHeatmap episodes={scopedEpisodes} trackId={activeTrackCfg.id} />
           </div>
         </section>
 

@@ -2,20 +2,18 @@ import React, { useEffect, useMemo, useRef } from 'react';
 import * as THREE from 'three';
 import { Canvas, useFrame, useThree } from '@react-three/fiber';
 import { OrbitControls, useGLTF } from '@react-three/drei';
-import { GLB_STARTING_SLOTS } from '../sim/trackGeometry.js';
-
-const CAR_TEMPLATE_NAMES = GLB_STARTING_SLOTS.map((s) => ({
-  slot: s.slot,
-  carName: s.carName,
-  wheelName: s.wheelName,
-  colorHex: s.colorHex,
-}));
+import {
+  CAR_PACK_MODELS,
+  DEFAULT_CAR_MODEL,
+  DEFAULT_TRACK_ID,
+  getTrackConfig,
+} from '../sim/trackGeometry.js';
 
 /**
- * Splits a merged 4-wheel GLB mesh into 4 independent centered wheel geometries (FL, FR, RL, RR)
- * preserving positions, normals, and palette UVs so each wheel spins & steers accurately.
+ * Splits a merged 4-wheel GLB mesh (low_poly_race_track.glb) into body + 4 independent
+ * centered wheel parts (FL, FR, RL, RR) normalized to face -Z with y_min = 0.
  */
-function extractVehicleTemplate(sceneRoot, carNodeName, wheelNodeName) {
+function extractLegacyVehicleTemplate(sceneRoot, carNodeName, wheelNodeName) {
   sceneRoot.updateMatrixWorld(true);
   const carObj = sceneRoot.getObjectByName(carNodeName);
   const wheelObj = sceneRoot.getObjectByName(wheelNodeName);
@@ -141,18 +139,124 @@ function extractVehicleTemplate(sceneRoot, carNodeName, wheelNodeName) {
     if (b.uv.length > 0) {
       g.setAttribute('uv', new THREE.BufferAttribute(new Float32Array(b.uv), 2));
     }
-    wheels[key] = { geometry: g, hub };
+    wheels[key] = { hub, parts: [{ geometry: g, material: wheelMesh.material }] };
   }
 
   return {
-    bodyGeometry: bodyGeom,
-    bodyMaterial: carMesh.material,
-    wheelMaterial: wheelMesh.material,
+    id: carNodeName,
+    bodyParts: [{ geometry: bodyGeom, material: carMesh.material }],
     wheels,
   };
 }
 
-function VehicleRig({ template, carRefGetter, isHero = false, isGhost = false }) {
+/**
+ * Extracts all 10 multi-material animated passenger vehicles from generic_passenger_car_pack.glb.
+ * Groups each body node with its 4 nearest independent wheel pivots (bypassing duplicate GLTF names),
+ * aligns radially-inward forward axis to local -Z, grounds wheel bottoms to y = 0, and scales to track.
+ */
+function extractCarPackTemplates(carPackScene, targetScale = 0.22) {
+  carPackScene.updateMatrixWorld(true);
+  const rootGroup = carPackScene.getObjectByName('RootNode') || carPackScene.children[0] || carPackScene;
+
+  const bodyNodes = [];
+  const wheelNodes = [];
+
+  for (const child of rootGroup.children) {
+    const low = (child.name || '').toLowerCase();
+    const box = new THREE.Box3().setFromObject(child);
+    if (box.isEmpty()) continue;
+    const center = box.getCenter(new THREE.Vector3());
+    if (low.includes('body')) {
+      bodyNodes.push({ node: child, lowName: low, box, center });
+    } else if (low.includes('wheel')) {
+      wheelNodes.push({ node: child, lowName: low, box, center });
+    }
+  }
+
+  const cloneTransformedParts = (rootNode, transformMatrix) => {
+    const parts = [];
+    rootNode.traverse((obj) => {
+      if (!obj.isMesh || !obj.geometry) return;
+      const g = obj.geometry.clone();
+      const mat = new THREE.Matrix4().multiplyMatrices(transformMatrix, obj.matrixWorld);
+      g.applyMatrix4(mat);
+      if (!g.attributes.normal) g.computeVertexNormals();
+      parts.push({ geometry: g, material: obj.material });
+    });
+    return parts;
+  };
+
+  const templates = {};
+  for (const spec of CAR_PACK_MODELS) {
+    const bEntry = bodyNodes.find((b) => b.lowName.includes(spec.bodyMatch));
+    if (!bEntry) continue;
+
+    // Pair body with its 4 nearest wheel nodes in XZ
+    const myWheels = [...wheelNodes]
+      .sort(
+        (a, b) =>
+          Math.hypot(a.center.x - bEntry.center.x, a.center.z - bEntry.center.z) -
+          Math.hypot(b.center.x - bEntry.center.x, b.center.z - bEntry.center.z)
+      )
+      .slice(0, 4);
+    if (myWheels.length < 4) continue;
+
+    const midX = myWheels.reduce((s, w) => s + w.center.x, 0) / 4;
+    const midZ = myWheels.reduce((s, w) => s + w.center.z, 0) / 4;
+    const minWheelY = Math.min(...myWheels.map((w) => w.box.min.y));
+
+    // All 10 turntable cars face radially inward toward (0,0,0)
+    const fLen = Math.hypot(-midX, -midZ) || 1;
+    const fx = -midX / fLen;
+    const fz = -midZ / fLen;
+    const rotY = Math.atan2(fx, -fz);
+
+    const mScale = new THREE.Matrix4().makeScale(targetScale, targetScale, targetScale);
+    const mRot = new THREE.Matrix4().makeRotationY(rotY);
+    const mTrans = new THREE.Matrix4().makeTranslation(-midX, -minWheelY, -midZ);
+    const bodyMatrix = new THREE.Matrix4().multiplyMatrices(mScale, new THREE.Matrix4().multiplyMatrices(mRot, mTrans));
+
+    const bodyParts = cloneTransformedParts(bEntry.node, bodyMatrix);
+
+    const transformedWheels = myWheels.map((w) => {
+      const localHub = w.center.clone().applyMatrix4(bodyMatrix);
+      return { w, localHub };
+    });
+
+    // Sort front (-Z) vs rear (+Z), left (-X) vs right (+X)
+    transformedWheels.sort((a, b) => a.localHub.z - b.localHub.z);
+    const fronts = transformedWheels.slice(0, 2).sort((a, b) => a.localHub.x - b.localHub.x);
+    const rears = transformedWheels.slice(2, 4).sort((a, b) => a.localHub.x - b.localHub.x);
+    const slotPairs = [
+      ['FL', fronts[0]],
+      ['FR', fronts[1]],
+      ['RL', rears[0]],
+      ['RR', rears[1]],
+    ];
+
+    const wheels = {};
+    for (const [key, item] of slotPairs) {
+      const { localHub, w } = item;
+      const wMat = new THREE.Matrix4()
+        .makeTranslation(-localHub.x, -localHub.y, -localHub.z)
+        .multiply(bodyMatrix);
+      wheels[key] = {
+        hub: [localHub.x, localHub.y, localHub.z],
+        parts: cloneTransformedParts(w.node, wMat),
+      };
+    }
+
+    templates[spec.id] = {
+      id: spec.id,
+      bodyParts,
+      wheels,
+    };
+  }
+
+  return templates;
+}
+
+function VehicleRig({ template, carRefGetter, isHero = false, isGhost = false, ringRadius = [0.32, 0.40] }) {
   const rootRef = useRef();
   const bodyGroupRef = useRef();
   const steerFLRef = useRef();
@@ -183,7 +287,7 @@ function VehicleRig({ template, carRefGetter, isHero = false, isGhost = false })
     root.rotation.set(0, st.yaw, 0);
 
     if (bodyGroupRef.current) {
-      const squat = -st.suspensionCompression * 0.045;
+      const squat = -st.suspensionCompression * 0.038;
       bodyGroupRef.current.position.y = squat;
       bodyGroupRef.current.rotation.set(st.pitch, 0, -st.roll);
     }
@@ -192,8 +296,8 @@ function VehicleRig({ template, carRefGetter, isHero = false, isGhost = false })
     if (steerFRRef.current) steerFRRef.current.rotation.y = st.steerAngle;
 
     for (const key of ['FL', 'FR', 'RL', 'RR']) {
-      const m = spinRefs.current[key];
-      if (m) m.rotation.x = -st.wheelSpin;
+      const g = spinRefs.current[key];
+      if (g) g.rotation.x = -st.wheelSpin;
     }
 
     if (ringRef.current) {
@@ -203,57 +307,48 @@ function VehicleRig({ template, carRefGetter, isHero = false, isGhost = false })
 
   if (!template) return null;
 
-  const bMat = isGhost ? ghostMat : template.bodyMaterial;
-  const wMat = isGhost ? ghostMat : template.wheelMaterial;
+  const renderWheelGroup = (key, steerRef) => {
+    const wData = template.wheels[key];
+    if (!wData) return null;
+    return (
+      <group position={wData.hub} ref={steerRef}>
+        <group ref={(el) => (spinRefs.current[key] = el)}>
+          {wData.parts.map((part, i) => (
+            <mesh
+              key={`${key}_p${i}`}
+              geometry={part.geometry}
+              material={isGhost ? ghostMat : part.material}
+              castShadow={!isGhost}
+            />
+          ))}
+        </group>
+      </group>
+    );
+  };
 
   return (
     <group ref={rootRef}>
       {isHero && (
-        <mesh ref={ringRef} rotation={[-Math.PI / 2, 0, 0]} position={[0, 0.02, 0]}>
-          <ringGeometry args={[0.42, 0.52, 32]} />
-          <meshBasicMaterial color="#22d3ee" transparent opacity={0.7} side={THREE.DoubleSide} />
+        <mesh ref={ringRef} rotation={[-Math.PI / 2, 0, 0]} position={[0, 0.025, 0]}>
+          <ringGeometry args={[ringRadius[0], ringRadius[1], 32]} />
+          <meshBasicMaterial color="#22d3ee" transparent opacity={0.78} side={THREE.DoubleSide} />
         </mesh>
       )}
       <group ref={bodyGroupRef}>
-        <mesh
-          geometry={template.bodyGeometry}
-          material={bMat}
-          castShadow={!isGhost}
-          receiveShadow={!isGhost}
-        />
+        {template.bodyParts.map((part, i) => (
+          <mesh
+            key={`body_p${i}`}
+            geometry={part.geometry}
+            material={isGhost ? ghostMat : part.material}
+            castShadow={!isGhost}
+            receiveShadow={!isGhost}
+          />
+        ))}
       </group>
-      <group position={template.wheels.FL.hub} ref={steerFLRef}>
-        <mesh
-          ref={(el) => (spinRefs.current.FL = el)}
-          geometry={template.wheels.FL.geometry}
-          material={wMat}
-          castShadow={!isGhost}
-        />
-      </group>
-      <group position={template.wheels.FR.hub} ref={steerFRRef}>
-        <mesh
-          ref={(el) => (spinRefs.current.FR = el)}
-          geometry={template.wheels.FR.geometry}
-          material={wMat}
-          castShadow={!isGhost}
-        />
-      </group>
-      <group position={template.wheels.RL.hub}>
-        <mesh
-          ref={(el) => (spinRefs.current.RL = el)}
-          geometry={template.wheels.RL.geometry}
-          material={wMat}
-          castShadow={!isGhost}
-        />
-      </group>
-      <group position={template.wheels.RR.hub}>
-        <mesh
-          ref={(el) => (spinRefs.current.RR = el)}
-          geometry={template.wheels.RR.geometry}
-          material={wMat}
-          castShadow={!isGhost}
-        />
-      </group>
+      {renderWheelGroup('FL', steerFLRef)}
+      {renderWheelGroup('FR', steerFRRef)}
+      {renderWheelGroup('RL', null)}
+      {renderWheelGroup('RR', null)}
     </group>
   );
 }
@@ -284,19 +379,19 @@ function LidarVisualizer({ envRef, visible }) {
 
     const h = env.hero;
     const hits = env.heroSensors.rayHitPoints;
-    const oy = h.y + 0.22;
+    const oy = h.y + 0.19;
 
     for (let i = 0; i < numRays; i++) {
       const pt = hits[i];
       const dist = env.heroSensors.rayDistances[i];
       const vIdx = i * 2;
       posAttr.setXYZ(vIdx, h.x, oy, h.z);
-      posAttr.setXYZ(vIdx + 1, pt.x, pt.y + 0.06, pt.z);
+      posAttr.setXYZ(vIdx + 1, pt.x, pt.y + 0.05, pt.z);
 
       let r = 0.13, g = 0.83, b = 0.93;
       if (dist < 2.2) {
         r = 0.94; g = 0.27; b = 0.27;
-      } else if (dist < 4.8) {
+      } else if (dist < 5.0) {
         r = 0.96; g = 0.62; b = 0.04;
       }
       colAttr.setXYZ(vIdx, r, g, b);
@@ -330,6 +425,11 @@ function JumpArcTrail({ envRef }) {
   useFrame(() => {
     const env = envRef.current;
     if (!env || !env.hero || !lineRef.current) return;
+    if (!env.track?.hasJump) {
+      lineRef.current.visible = false;
+      return;
+    }
+    lineRef.current.visible = true;
     if (env.episodeNumber !== lastEpRef.current) {
       lastEpRef.current = env.episodeNumber;
       pointsRef.current = [];
@@ -359,11 +459,21 @@ function JumpArcTrail({ envRef }) {
   );
 }
 
-function CameraRig({ envRef, cameraMode }) {
+function CameraRig({ envRef, cameraMode, trackConfig }) {
   const { camera } = useThree();
-  const smoothPos = useRef(new THREE.Vector3(0, 8, 18));
-  const smoothLook = useRef(new THREE.Vector3(0, 0.8, 4));
+  const camCfg = trackConfig.camera;
+  const smoothPos = useRef(new THREE.Vector3(...camCfg.overviewPos));
+  const smoothLook = useRef(new THREE.Vector3(...camCfg.overviewTarget));
   const orbitRef = useRef();
+  const prevTrackRef = useRef(trackConfig.id);
+
+  useEffect(() => {
+    if (prevTrackRef.current !== trackConfig.id) {
+      prevTrackRef.current = trackConfig.id;
+      smoothPos.current.set(...trackConfig.camera.overviewPos);
+      smoothLook.current.set(...trackConfig.camera.overviewTarget);
+    }
+  }, [trackConfig]);
 
   useFrame((state, delta) => {
     const env = envRef.current;
@@ -379,19 +489,26 @@ function CameraRig({ envRef, cameraMode }) {
     const desiredLook = new THREE.Vector3();
 
     if (cameraMode === 'chase') {
-      const distBack = 3.5 + Math.min(1.1, Math.abs(h.forwardSpeed) * 0.08);
-      desiredPos.set(h.x - fx * distBack, h.y + 1.65, h.z - fz * distBack);
-      desiredLook.set(h.x + fx * 3.2, h.y + 0.45, h.z + fz * 3.2);
+      const distBack = (camCfg.chaseBack ?? 2.5) + Math.min(0.95, Math.abs(h.forwardSpeed) * 0.06);
+      desiredPos.set(h.x - fx * distBack, h.y + (camCfg.chaseUp ?? 1.15), h.z - fz * distBack);
+      desiredLook.set(h.x + fx * (camCfg.lookAhead ?? 2.2), h.y + 0.38, h.z + fz * (camCfg.lookAhead ?? 2.2));
     } else if (cameraMode === 'hood') {
-      desiredPos.set(h.x + fx * 0.15, h.y + 0.62, h.z + fz * 0.15);
-      desiredLook.set(h.x + fx * 5.0, h.y + 0.35 + Math.sin(h.pitch) * 1.5, h.z + fz * 5.0);
+      desiredPos.set(h.x + fx * 0.14, h.y + 0.44, h.z + fz * 0.14);
+      desiredLook.set(h.x + fx * 5.0, h.y + 0.28 + Math.sin(h.pitch) * 1.5, h.z + fz * 5.0);
     } else if (cameraMode === 'drone') {
-      const t = state.clock.elapsedTime * 0.12;
-      desiredPos.set(h.x * 0.45 + Math.sin(t) * 16, 16.5, h.z * 0.45 + Math.cos(t) * 16);
-      desiredLook.set(h.x * 0.5, 1.0, h.z * 0.5);
+      const t = state.clock.elapsedTime * 0.10;
+      const [cx, , cz] = camCfg.overviewTarget;
+      const radius = trackConfig.id === 'japan' ? 28 : 16;
+      const height = trackConfig.id === 'japan' ? 22 : 16.5;
+      desiredPos.set(
+        h.x * 0.55 + cx * 0.45 + Math.sin(t) * radius,
+        height,
+        h.z * 0.55 + cz * 0.45 + Math.cos(t) * radius
+      );
+      desiredLook.set(h.x * 0.6 + cx * 0.4, 1.0, h.z * 0.6 + cz * 0.4);
     }
 
-    const alpha = 1 - Math.exp(-8.5 * dt);
+    const alpha = 1 - Math.exp(-9.0 * dt);
     smoothPos.current.lerp(desiredPos, alpha);
     smoothLook.current.lerp(desiredLook, alpha);
     camera.position.copy(smoothPos.current);
@@ -399,29 +516,59 @@ function CameraRig({ envRef, cameraMode }) {
   });
 
   return cameraMode === 'orbit' ? (
-    <OrbitControls ref={orbitRef} enableDamping dampingFactor={0.08} maxPolarAngle={Math.PI / 2 - 0.04} />
+    <OrbitControls
+      ref={orbitRef}
+      target={camCfg.overviewTarget}
+      enableDamping
+      dampingFactor={0.08}
+      maxPolarAngle={Math.PI / 2 - 0.03}
+    />
   ) : null;
 }
 
-function RaceWorld({ envRef, heroSlot, cameraMode, showRays, showGhosts, simSpeed, isPaused, onFrameTick }) {
-  const gltf = useGLTF('/assets/low_poly_race_track.glb');
+function RaceWorld({
+  envRef,
+  trackId,
+  heroSlot,
+  heroCarModel,
+  cameraMode,
+  showRays,
+  showGhosts,
+  simSpeed,
+  isPaused,
+  onFrameTick,
+}) {
+  const trackConfig = useMemo(() => getTrackConfig(trackId), [trackId]);
+  const trackGltf = useGLTF(trackConfig.glbUrl);
+  const carPackGltf = useGLTF('/assets/generic_passenger_car_pack.glb');
+  const dirLightRef = useRef();
 
-  const { trackGroup, templates } = useMemo(() => {
-    const cloned = gltf.scene.clone(true);
+  const { trackGroup, packTemplates, legacyTemplates } = useMemo(() => {
+    const cloned = trackGltf.scene.clone(true);
     cloned.traverse((obj) => {
-      if (obj.isMesh) {
-        obj.castShadow = true;
-        obj.receiveShadow = true;
+      if (!obj.isMesh) return;
+      const matNames = Array.isArray(obj.material)
+        ? obj.material.map((m) => (m?.name || '').toLowerCase())
+        : [(obj.material?.name || '').toLowerCase()];
+      const isSky = matNames.some((mn) => mn.includes('sky') || mn.includes('cloud') || mn.includes('bg'));
+      const hasAlpha = matNames.some((mn) => mn.includes('leaf') || mn.includes('tree') || mn.includes('ad_'));
+      if (hasAlpha && obj.material && !Array.isArray(obj.material)) {
+        obj.material.alphaTest = 0.32;
       }
+      obj.castShadow = !isSky;
+      obj.receiveShadow = !isSky;
     });
 
-    const tmpls = {};
-    for (const def of CAR_TEMPLATE_NAMES) {
-      tmpls[def.slot] = extractVehicleTemplate(cloned, def.carName, def.wheelName);
+    const legTmpls = {};
+    if (trackConfig.id === 'stunt' && trackConfig.startingSlots) {
+      for (const s of trackConfig.startingSlots) {
+        legTmpls[s.slot] = extractLegacyVehicleTemplate(cloned, s.carName, s.wheelName);
+      }
     }
 
-    return { trackGroup: cloned, templates: tmpls };
-  }, [gltf]);
+    const packTmpls = extractCarPackTemplates(carPackGltf.scene, trackConfig.vehicleScale ?? 0.22);
+    return { trackGroup: cloned, packTemplates: packTmpls, legacyTemplates: legTmpls };
+  }, [trackGltf, carPackGltf, trackConfig]);
 
   useEffect(() => {
     if (envRef.current?.track && trackGroup) {
@@ -429,7 +576,19 @@ function RaceWorld({ envRef, heroSlot, cameraMode, showRays, showGhosts, simSpee
     }
   }, [envRef, trackGroup]);
 
+  useEffect(() => {
+    if (dirLightRef.current) {
+      const [tx, ty, tz] = trackConfig.camera.overviewTarget;
+      dirLightRef.current.target.position.set(tx, ty, tz);
+      dirLightRef.current.target.updateMatrixWorld();
+    }
+  }, [trackConfig]);
+
   const accumRef = useRef(0);
+  useEffect(() => {
+    accumRef.current = 0;
+  }, [trackConfig.id]);
+
   useFrame((_, delta) => {
     const env = envRef.current;
     if (!env) return;
@@ -449,36 +608,54 @@ function RaceWorld({ envRef, heroSlot, cameraMode, showRays, showGhosts, simSpee
   });
 
   const activeHeroSlot = heroSlot ?? envRef.current?.config?.heroSlot ?? 4;
-  const heroTemplate = templates[activeHeroSlot] || templates[1];
+  const activeHeroModel = heroCarModel || DEFAULT_CAR_MODEL;
+  const heroTemplate =
+    activeHeroModel === 'f1_legacy' && legacyTemplates[activeHeroSlot]
+      ? legacyTemplates[activeHeroSlot]
+      : packTemplates[activeHeroModel] || packTemplates.sport || Object.values(packTemplates)[0];
 
+  const slots = envRef.current?.track?.startingSlots || trackConfig.startingSlots || [];
+  const fallbackRivalModels = useMemo(
+    () =>
+      ['coupe', 'sedan', 'hatchback', 'suv', 'offroad', 'pickup'].filter((m) => m !== activeHeroModel),
+    [activeHeroModel]
+  );
   const rivalSlots = useMemo(() => {
-    return GLB_STARTING_SLOTS.filter((s) => s.slot !== activeHeroSlot).map((s, idx) => ({
-      idx,
-      slot: s.slot,
-      template: templates[s.slot],
-    }));
-  }, [activeHeroSlot, templates]);
+    return slots
+      .filter((s) => s.slot !== activeHeroSlot)
+      .map((s, idx) => {
+        const tmpl =
+          activeHeroModel === 'f1_legacy' && legacyTemplates[s.slot]
+            ? legacyTemplates[s.slot]
+            : packTemplates[s.carModelId !== activeHeroModel ? s.carModelId : fallbackRivalModels[idx % fallbackRivalModels.length]] ||
+              Object.values(packTemplates)[idx % Math.max(1, Object.values(packTemplates).length)];
+        return { idx, slot: s.slot, template: tmpl };
+      });
+  }, [slots, activeHeroSlot, activeHeroModel, packTemplates, legacyTemplates, fallbackRivalModels]);
 
   const ghostSlots = useMemo(() => [0, 1, 2, 3, 4], []);
+  const isJapan = trackConfig.id === 'japan';
+  const ringRadius = isJapan ? [0.28, 0.36] : [0.40, 0.50];
 
   return (
     <>
       <color attach="background" args={['#0b1322']} />
-      <fog attach="fog" args={['#0b1322', 36, 92]} />
-      <ambientLight intensity={0.72} />
-      <hemisphereLight args={['#93c5fd', '#1e293b', 0.65]} />
+      <fog attach="fog" args={['#0b1322', isJapan ? 78 : 36, isJapan ? 210 : 92]} />
+      <ambientLight intensity={isJapan ? 0.85 : 0.72} />
+      <hemisphereLight args={['#bae6fd', '#1e293b', 0.72]} />
       <directionalLight
-        position={[18, 28, 16]}
-        intensity={1.55}
+        ref={dirLightRef}
+        position={isJapan ? [82, 54, -22] : [18, 28, 16]}
+        intensity={1.45}
         castShadow
         shadow-mapSize-width={2048}
         shadow-mapSize-height={2048}
-        shadow-camera-left={-26}
-        shadow-camera-right={26}
-        shadow-camera-top={26}
-        shadow-camera-bottom={-26}
+        shadow-camera-left={isJapan ? -58 : -26}
+        shadow-camera-right={isJapan ? 58 : 26}
+        shadow-camera-top={isJapan ? 42 : 26}
+        shadow-camera-bottom={isJapan ? -42 : -26}
         shadow-camera-near={2}
-        shadow-camera-far={75}
+        shadow-camera-far={isJapan ? 170 : 75}
       />
 
       <primitive object={trackGroup} />
@@ -487,11 +664,12 @@ function RaceWorld({ envRef, heroSlot, cameraMode, showRays, showGhosts, simSpee
         template={heroTemplate}
         carRefGetter={() => envRef.current?.hero}
         isHero={true}
+        ringRadius={ringRadius}
       />
 
       {rivalSlots.map((r) => (
         <VehicleRig
-          key={`rival_${r.slot}`}
+          key={`rival_${r.slot}_${trackConfig.id}`}
           template={r.template}
           carRefGetter={() => envRef.current?.rivals?.[r.idx]}
         />
@@ -500,7 +678,7 @@ function RaceWorld({ envRef, heroSlot, cameraMode, showRays, showGhosts, simSpee
       {showGhosts &&
         ghostSlots.map((gIdx) => (
           <VehicleRig
-            key={`ghost_${gIdx}`}
+            key={`ghost_${gIdx}_${trackConfig.id}`}
             template={heroTemplate}
             carRefGetter={() => envRef.current?.ghosts?.[gIdx]}
             isGhost={true}
@@ -509,23 +687,37 @@ function RaceWorld({ envRef, heroSlot, cameraMode, showRays, showGhosts, simSpee
 
       <LidarVisualizer envRef={envRef} visible={showRays} />
       <JumpArcTrail envRef={envRef} />
-      <CameraRig envRef={envRef} cameraMode={cameraMode} />
+      <CameraRig envRef={envRef} cameraMode={cameraMode} trackConfig={trackConfig} />
     </>
   );
 }
 
-export function TrackCanvas({ envRef, heroSlot, cameraMode, showRays, showGhosts, simSpeed, isPaused, onFrameTick }) {
+export function TrackCanvas({
+  envRef,
+  trackId = DEFAULT_TRACK_ID,
+  heroSlot,
+  heroCarModel = DEFAULT_CAR_MODEL,
+  cameraMode,
+  showRays,
+  showGhosts,
+  simSpeed,
+  isPaused,
+  onFrameTick,
+}) {
+  const cfg = getTrackConfig(trackId);
   return (
     <Canvas
       shadows
       dpr={[1, 2]}
-      camera={{ position: [0, 8, 18], fov: 48, near: 0.1, far: 180 }}
+      camera={{ position: cfg.camera.overviewPos, fov: 48, near: 0.1, far: 360 }}
       gl={{ antialias: true, powerPreference: 'high-performance' }}
     >
       <React.Suspense fallback={null}>
         <RaceWorld
           envRef={envRef}
+          trackId={trackId}
           heroSlot={heroSlot}
+          heroCarModel={heroCarModel}
           cameraMode={cameraMode}
           showRays={showRays}
           showGhosts={showGhosts}
@@ -538,4 +730,5 @@ export function TrackCanvas({ envRef, heroSlot, cameraMode, showRays, showGhosts
   );
 }
 
-useGLTF.preload('/assets/low_poly_race_track.glb');
+useGLTF.preload('/assets/kartrider_wkc_r07_japan.glb');
+useGLTF.preload('/assets/generic_passenger_car_pack.glb');

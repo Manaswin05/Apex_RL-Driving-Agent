@@ -1,5 +1,7 @@
-const LOCAL_STORAGE_KEY = 'apex_rl_state_v1';
-const CHANNEL_NAME = 'apex_rl_channel_v1';
+import { DEFAULT_CAR_MODEL, DEFAULT_TRACK_ID } from '../sim/trackGeometry.js';
+
+const LOCAL_STORAGE_KEY = 'apex_rl_state_v2';
+const CHANNEL_NAME = 'apex_rl_channel_v2';
 
 /**
  * Shared client + Flask REST persistence manager so both Simulation (/) and
@@ -12,6 +14,8 @@ export class TrainingStore {
     this.checkpoints = {};
     this.latestAgent = null;
     this.config = {
+      trackId: DEFAULT_TRACK_ID,
+      heroCarModel: DEFAULT_CAR_MODEL,
       heroSlot: 4,
       rivalDifficulty: 'pro',
       numGhostLearners: 4,
@@ -127,6 +131,10 @@ export class TrainingStore {
     if (rec.jumpCleared && !this.checkpoints.first_jump) {
       this.checkpoints.first_jump = serializedAgent;
       updatedCheckpoints.first_jump = serializedAgent;
+    }
+    if ((rec.outcome === 'WIN_1ST' || rec.outcome === 'NOT_FIRST') && !this.checkpoints.first_lap) {
+      this.checkpoints.first_lap = serializedAgent;
+      updatedCheckpoints.first_lap = serializedAgent;
     }
     if (rec.outcome === 'WIN_1ST' && !this.checkpoints.first_win) {
       this.checkpoints.first_win = serializedAgent;

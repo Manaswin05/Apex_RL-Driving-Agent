@@ -1,5 +1,5 @@
 import { computeVehicleSensors } from './sensors.js';
-import { GLB_STARTING_SLOTS } from './trackGeometry.js';
+import { DEFAULT_CAR_MODEL } from './trackGeometry.js';
 import {
   clamp,
   createInitialVehicleState,
@@ -21,6 +21,7 @@ export class RaceEnvironment {
     this.onEpisodeEnd = onEpisodeEnd;
     this.config = {
       heroSlot: config.heroSlot ?? 4,
+      heroCarModel: config.heroCarModel ?? DEFAULT_CAR_MODEL,
       rivalDifficulty: config.rivalDifficulty ?? 'pro',
       numGhostLearners: config.numGhostLearners ?? 4,
       evalDeterministic: config.evalDeterministic ?? false,
@@ -49,8 +50,9 @@ export class RaceEnvironment {
     this.simTime = 0;
     this.physicsStepCount = 0;
 
-    const heroSlotIdx = clamp(this.config.heroSlot - 1, 0, GLB_STARTING_SLOTS.length - 1);
-    const heroSpawn = GLB_STARTING_SLOTS[heroSlotIdx];
+    const slots = this.track.startingSlots;
+    const heroSlotIdx = clamp(this.config.heroSlot - 1, 0, slots.length - 1);
+    const heroSpawn = slots[heroSlotIdx];
 
     this.hero = createInitialVehicleState(
       'hero',
@@ -59,22 +61,39 @@ export class RaceEnvironment {
       heroSpawn.y,
       heroSpawn.z,
       heroSpawn.yaw,
-      this.track
+      this.track,
+      this.config.heroCarModel || heroSpawn.carModelId
+    );
+
+    const rivalModels = ['coupe', 'sedan', 'hatchback', 'suv', 'offroad', 'pickup', 'wagon', 'compact'].filter(
+      (m) => m !== this.config.heroCarModel
     );
 
     this.rivals = [];
     this.rivalPersonalities = [];
     const baseMult = DIFFICULTY_SPEED_MULT[this.config.rivalDifficulty] ?? 0.87;
     let rIdx = 0;
-    for (let i = 0; i < GLB_STARTING_SLOTS.length; i++) {
+    for (let i = 0; i < slots.length; i++) {
       if (i === heroSlotIdx) continue;
-      const sp = GLB_STARTING_SLOTS[i];
-      const car = createInitialVehicleState(`rival_${sp.slot}`, sp.slot, sp.x, sp.y, sp.z, sp.yaw, this.track);
+      const sp = slots[i];
+      const modelId = sp.carModelId && sp.carModelId !== this.config.heroCarModel
+        ? sp.carModelId
+        : rivalModels[rIdx % rivalModels.length];
+      const car = createInitialVehicleState(
+        `rival_${sp.slot}`,
+        sp.slot,
+        sp.x,
+        sp.y,
+        sp.z,
+        sp.yaw,
+        this.track,
+        modelId
+      );
       this.rivals.push(car);
-      const spread = (rIdx - 2) * 0.035;
+      const spread = (rIdx - 2) * 0.032;
       this.rivalPersonalities.push({
-        speedScale: clamp(baseMult + spread, 0.58, 1.04),
-        laneOffset: rIdx % 2 === 0 ? -0.32 : 0.32,
+        speedScale: clamp(baseMult + spread, 0.60, 1.03),
+        laneOffset: rIdx % 2 === 0 ? -0.26 : 0.26,
       });
       rIdx++;
     }
@@ -86,8 +105,17 @@ export class RaceEnvironment {
     this.ghosts = [];
     this.ghostStreams = [];
     for (let g = 0; g < this.config.numGhostLearners; g++) {
-      const sp = GLB_STARTING_SLOTS[(g + 1) % GLB_STARTING_SLOTS.length];
-      const gCar = createInitialVehicleState(`ghost_${g}`, sp.slot, sp.x, sp.y, sp.z, sp.yaw, this.track);
+      const sp = slots[(g + 1) % slots.length];
+      const gCar = createInitialVehicleState(
+        `ghost_${g}`,
+        sp.slot,
+        sp.x,
+        sp.y,
+        sp.z,
+        sp.yaw,
+        this.track,
+        this.hero.carModelId
+      );
       this.ghosts.push(gCar);
       const gSens = computeVehicleSensors(gCar, this.rivals, this.track);
       this.ghostStreams.push(this.createLearnerStream(gCar, gSens));
@@ -118,6 +146,7 @@ export class RaceEnvironment {
     const dt = this.fixedDt;
     const isDecisionStep = this.physicsStepCount % this.actionRepeat === 0;
     const raceCars = [this.hero, ...this.rivals];
+    const physCfg = this.track.physicsConfig;
 
     if (this.lastEventBanner) {
       this.lastEventBanner.ttl -= dt;
@@ -150,11 +179,11 @@ export class RaceEnvironment {
       }
     }
 
-    stepVehiclePhysics(this.hero, this.heroStream.lastInput, this.track, dt);
+    stepVehiclePhysics(this.hero, this.heroStream.lastInput, this.track, dt, physCfg);
     for (let i = 0; i < this.rivals.length; i++) {
       const rCar = this.rivals[i];
       const rInput = this.computeRivalControl(rCar, i, raceCars);
-      stepVehiclePhysics(rCar, rInput, this.track, dt);
+      stepVehiclePhysics(rCar, rInput, this.track, dt, physCfg);
       if (!rCar.finished && rCar.lapProgress >= 1.0) {
         rCar.finished = true;
         rCar.finishTime = this.simTime;
@@ -163,13 +192,13 @@ export class RaceEnvironment {
         this.recoverRivalToTrack(rCar);
       }
     }
-    resolveCarToCarCollisions(raceCars);
+    resolveCarToCarCollisions(raceCars, physCfg.carCollisionRadius ?? 0.22);
 
     for (let g = 0; g < this.ghostStreams.length; g++) {
       const gs = this.ghostStreams[g];
       const gCar = gs.car;
       if (gCar.crashed || gCar.offTrack || gCar.finished) continue;
-      stepVehiclePhysics(gCar, gs.lastInput, this.track, dt);
+      stepVehiclePhysics(gCar, gs.lastInput, this.track, dt, physCfg);
 
       const ghostOutcome = this.evaluateTerminalState(gCar);
       if (ghostOutcome) {
@@ -201,6 +230,7 @@ export class RaceEnvironment {
 
       const rec = {
         episode: this.episodeNumber,
+        trackId: this.track.id,
         timestamp: Date.now(),
         outcome: heroOutcome,
         rank: this.hero.rank,
@@ -225,10 +255,12 @@ export class RaceEnvironment {
       return true;
     }
 
-    if (this.hero.launchedJump && !this.heroStream.awardedLaunch) {
-      this.lastEventBanner = { text: 'AIRBORNE LAUNCH!', tone: 'good', ttl: 1.4 };
-    } else if (this.hero.landedJump && !this.heroStream.awardedLand) {
-      this.lastEventBanner = { text: 'JUMP CLEARED +35', tone: 'good', ttl: 1.8 };
+    if (this.track.hasJump) {
+      if (this.hero.launchedJump && !this.heroStream.awardedLaunch) {
+        this.lastEventBanner = { text: 'AIRBORNE LAUNCH!', tone: 'good', ttl: 1.4 };
+      } else if (this.hero.landedJump && !this.heroStream.awardedLand) {
+        this.lastEventBanner = { text: 'JUMP CLEARED +35', tone: 'good', ttl: 1.8 };
+      }
     }
 
     return false;
@@ -239,27 +271,32 @@ export class RaceEnvironment {
 
     const car = stream.car;
     let stepReward = 0;
+    const maxSpeedRef = this.track.physicsConfig?.maxSpeed ?? 15.8;
 
     const dProg = car.totalProgress - stream.prevProgress;
     stream.prevProgress = car.totalProgress;
-    stepReward += dProg * 2.5;
+    // Scale progress reward cleanly for track length so per-step signal matches actor-critic returns
+    const progScale = this.track.id === 'japan' ? 1.35 : 2.5;
+    stepReward += dProg * progScale;
 
     if (car.grounded && car.forwardSpeed > 1.2) {
-      stepReward += 0.05 * (car.forwardSpeed / 12.8);
-      const proj = this.track.projectXZ(car.x, car.z, car.trackS);
+      stepReward += 0.06 * (car.forwardSpeed / maxSpeedRef);
+      const proj = this.track.projectXZ(car.x, car.z, car.trackS, false, car.y);
       const centerRatio = clamp(1 - Math.abs(proj.lateralOffset) / proj.sample.halfWidth, 0, 1);
       stepReward += 0.03 * centerRatio;
     } else if (car.forwardSpeed < -0.2) {
-      stepReward -= 0.15;
+      stepReward -= 0.18;
     }
 
-    if (car.launchedJump && !stream.awardedLaunch) {
-      stream.awardedLaunch = true;
-      stepReward += 12.0;
-    }
-    if (car.landedJump && !stream.awardedLand) {
-      stream.awardedLand = true;
-      stepReward += 35.0;
+    if (this.track.hasJump) {
+      if (car.launchedJump && !stream.awardedLaunch) {
+        stream.awardedLaunch = true;
+        stepReward += 12.0;
+      }
+      if (car.landedJump && !stream.awardedLand) {
+        stream.awardedLand = true;
+        stepReward += 35.0;
+      }
     }
 
     if (car.rank < stream.prevRank) {
@@ -290,7 +327,8 @@ export class RaceEnvironment {
   evaluateTerminalState(car) {
     if (car.crashed) return 'CRASH';
     if (car.offTrack) return 'OFF_TRACK';
-    if (car.stallTimer > 2.0 || car.totalProgress < -2.0 || this.simTime > 42) return 'STALL';
+    const maxSec = this.track.maxEpisodeSec ?? 54;
+    if (car.stallTimer > 2.2 || car.totalProgress < -2.0 || this.simTime > maxSec) return 'STALL';
     if (car.lapProgress >= 1.0) {
       car.finished = true;
       car.finishTime = this.simTime;
@@ -310,7 +348,7 @@ export class RaceEnvironment {
       case 'NOT_FIRST':
         return -35.0 - (car.rank - 2) * 5.0;
       case 'WIN_1ST':
-        return 100.0 + Math.max(0, 35.0 - this.simTime) * 2.0;
+        return 100.0 + Math.max(0, (this.track.maxEpisodeSec ?? 45) - 10 - this.simTime) * 1.5;
     }
   }
 
@@ -348,15 +386,16 @@ export class RaceEnvironment {
 
   computeRivalControl(car, idx, allCars) {
     const pers = this.rivalPersonalities[idx] ?? { speedScale: 0.85, laneOffset: 0 };
-    const midAhead = this.track.sampleAtS(car.trackS + 2.8);
-    const farAhead = this.track.sampleAtS(car.trackS + 7.2);
+    const maxSpd = this.track.physicsConfig?.maxSpeed ?? 15.0;
+    const midAhead = this.track.sampleAtS(car.trackS + 3.8);
+    const farAhead = this.track.sampleAtS(car.trackS + 9.5);
     const curSmp = this.track.sampleAtS(car.trackS);
     const turnAngle = Math.max(
       Math.abs(normalizeAngle(Math.atan2(-midAhead.tx, -midAhead.tz) - Math.atan2(-curSmp.tx, -curSmp.tz))),
       Math.abs(normalizeAngle(Math.atan2(-farAhead.tx, -farAhead.tz) - Math.atan2(-curSmp.tx, -curSmp.tz)))
     );
 
-    const lookDist = clamp(1.3 + car.forwardSpeed * 0.22 - turnAngle * 1.05, 1.3, 3.6);
+    const lookDist = clamp(1.3 + car.forwardSpeed * 0.20 - turnAngle * 1.15, 1.25, 3.6);
     const ahead = this.track.sampleAtS(car.trackS + lookDist);
 
     let avoidOffset = pers.laneOffset;
@@ -366,6 +405,7 @@ export class RaceEnvironment {
     const rz = -Math.sin(car.yaw);
     for (const other of allCars) {
       if (other.id === car.id || other.crashed) continue;
+      if (Math.abs(other.y - car.y) > 0.45) continue;
       const dx = other.x - car.x;
       const dz = other.z - car.z;
       const d = Math.hypot(dx, dz);
@@ -373,31 +413,46 @@ export class RaceEnvironment {
         const fwd = dx * fx + dz * fz;
         const side = dx * rx + dz * rz;
         if (fwd > -0.3) {
-          avoidOffset -= Math.sign(side || 1) * 0.4 * (1 - d / 2.2);
+          avoidOffset -= Math.sign(side || 1) * 0.35 * (1 - d / 2.2);
         }
       }
     }
-    avoidOffset = clamp(avoidOffset, -0.45, 0.45);
+    const safeOffsetLimit = Math.max(0.18, ahead.halfWidth - 0.52);
+    avoidOffset = clamp(avoidOffset, -safeOffsetLimit, safeOffsetLimit);
 
-    const onRampApproach = car.x > 1.8 && car.x < 10.5 && car.z > 4.6 && car.z < 8.2 && car.trackS > 55 && car.trackS < 75;
-    const isJumpSection = ahead.isTakeoffRamp || ahead.isJumpGap || ahead.isLandingRamp || car.onTakeoffRamp || car.onLandingRamp || onRampApproach;
+    let onRampApproach = false;
+    let isJumpSection = false;
+    if (this.track.hasJump) {
+      onRampApproach = car.x > 1.8 && car.x < 10.5 && car.z > 4.6 && car.z < 8.2 && car.trackS > 55 && car.trackS < 75;
+      isJumpSection = ahead.isTakeoffRamp || ahead.isJumpGap || ahead.isLandingRamp || car.onTakeoffRamp || car.onLandingRamp || onRampApproach;
+    }
+
     const laneShift = isJumpSection ? 0 : avoidOffset;
-
     const tx = ahead.x + ahead.nx * laneShift;
     const tz = onRampApproach ? 6.40 : ahead.z + ahead.nz * laneShift;
     const desiredYaw = Math.atan2(-(tx - car.x), -(tz - car.z));
     const yawErr = normalizeAngle(desiredYaw - car.yaw);
-    const steer = clamp(yawErr * 1.65 - car.yawRate * 0.18, -1, 1);
+    const steer = clamp(yawErr * 1.7 - car.yawRate * 0.18, -1, 1);
 
-    let targetSpeed = 13.4 * pers.speedScale;
-    if (onRampApproach && Math.abs(car.z - 6.40) < 0.65 && Math.abs(yawErr) < 0.22) {
-      targetSpeed = 11.4;
-    } else if (car.onLandingRamp || (car.x < -7.0 && car.x > -13.0 && car.z > 4.5 && car.z < 8.2 && car.trackS > 75 && car.trackS < 88)) {
-      targetSpeed = 5.6 * pers.speedScale;
-    } else if (turnAngle > 0.4) {
-      targetSpeed = clamp(5.5 * pers.speedScale, 4.4, 6.2);
-    } else if (turnAngle > 0.18) {
-      targetSpeed = clamp(7.8 * pers.speedScale, 5.6, 8.4);
+    let targetSpeed = maxSpd * 0.94 * pers.speedScale;
+    if (this.track.hasJump) {
+      if (onRampApproach && Math.abs(car.z - 6.40) < 0.65 && Math.abs(yawErr) < 0.22) {
+        targetSpeed = 11.4;
+      } else if (car.onLandingRamp || (car.x < -7.0 && car.x > -13.0 && car.z > 4.5 && car.z < 8.2 && car.trackS > 75 && car.trackS < 88)) {
+        targetSpeed = 5.6 * pers.speedScale;
+      } else if (turnAngle > 0.4) {
+        targetSpeed = clamp(5.5 * pers.speedScale, 4.4, 6.2);
+      } else if (turnAngle > 0.18) {
+        targetSpeed = clamp(7.8 * pers.speedScale, 5.6, 8.4);
+      }
+    } else {
+      if (turnAngle > 0.55) {
+        targetSpeed = clamp(6.0 * pers.speedScale, 4.8, 6.8);
+      } else if (turnAngle > 0.30) {
+        targetSpeed = clamp(8.6 * pers.speedScale, 6.8, 9.6);
+      } else if (turnAngle > 0.14) {
+        targetSpeed = clamp(11.4 * pers.speedScale, 8.8, 12.6);
+      }
     }
 
     const speedErr = targetSpeed - car.forwardSpeed;
@@ -411,11 +466,11 @@ export class RaceEnvironment {
   recoverRivalToTrack(car) {
     const smp = this.track.sampleAtS(car.trackS);
     car.x = smp.x;
-    car.y = smp.y + 0.05;
+    car.y = smp.y + 0.04;
     car.z = smp.z;
-    car.vx = smp.tx * 3.0;
+    car.vx = smp.tx * 7.0;
     car.vy = 0;
-    car.vz = smp.tz * 3.0;
+    car.vz = smp.tz * 7.0;
     car.yaw = Math.atan2(-smp.tx, -smp.tz);
     car.yawRate = 0;
     car.crashed = false;
@@ -441,6 +496,7 @@ export class RaceEnvironment {
     return {
       simTime: this.simTime,
       episode: this.episodeNumber,
+      trackId: this.track.id,
       hero: { ...this.hero },
       rivals: this.rivals.map((r) => ({ ...r })),
       ghosts: this.ghosts.map((g) => ({ ...g })),

@@ -16,20 +16,31 @@ import {
 } from 'lucide-react';
 import { PPOAgent } from '../sim/ppoAgent.js';
 import { RaceEnvironment } from '../sim/raceEnv.js';
-import { GLB_STARTING_SLOTS, RaceTrack } from '../sim/trackGeometry.js';
+import {
+  CAR_PACK_MODELS,
+  DEFAULT_CAR_MODEL,
+  DEFAULT_TRACK_ID,
+  RaceTrack,
+} from '../sim/trackGeometry.js';
 import { TrackCanvas } from '../scene/TrackScene.jsx';
 import { trainingStore } from '../store/trainingStore.js';
 
-function getTrainingStage(episodes, agentUpdates) {
+function getTrainingStage(episodes, agentUpdates, hasJump) {
   if (episodes.length === 0 || agentUpdates < 2) {
     return { label: 'Stage 0 · Clueless Random', color: '#94a3b8' };
   }
   const wins = episodes.filter((e) => e.outcome === 'WIN_1ST').length;
   const jumps = episodes.filter((e) => e.jumpCleared).length;
+  const finishes = episodes.filter((e) => e.outcome === 'WIN_1ST' || e.outcome === 'NOT_FIRST').length;
   const bestProg = Math.max(...episodes.map((e) => e.lapProgress));
   if (wins >= 1) return { label: 'Stage 4 · Race Champion', color: '#10b981' };
-  if (jumps >= 1) return { label: 'Stage 3 · Jump Certified', color: '#22d3ee' };
-  if (bestProg >= 0.48) return { label: 'Stage 2 · Ramp Hunter', color: '#a855f7' };
+  if (hasJump) {
+    if (jumps >= 1) return { label: 'Stage 3 · Jump Certified', color: '#22d3ee' };
+    if (bestProg >= 0.48) return { label: 'Stage 2 · Ramp Hunter', color: '#a855f7' };
+  } else {
+    if (finishes >= 1) return { label: 'Stage 3 · Full-Lap Finisher', color: '#22d3ee' };
+    if (bestProg >= 0.40) return { label: 'Stage 2 · Apex Racer', color: '#a855f7' };
+  }
   return { label: 'Stage 1 · Corner Learning', color: '#f59e0b' };
 }
 
@@ -191,36 +202,55 @@ function MinimapWidget({ track, hero, rivals, crashes }) {
   }, [track]);
 
   const jumpPath = useMemo(() => {
+    if (!track.hasJump) return '';
     const pts = track.samples.filter((s) => s.isJumpGap || s.isTakeoffRamp);
     if (pts.length < 2) return '';
     return pts.map((p, i) => `${i === 0 ? 'M' : 'L'} ${p.x.toFixed(2)} ${p.z.toFixed(2)}`).join(' ');
   }, [track]);
 
+  const vb = track.config.viewBox;
+  const sc = vb.width / 41;
+  const s0 = track.samples[0];
+  const flW = s0 ? s0.halfWidth : 1.5;
+
   return (
     <div className="glass-panel">
       <div className="panel-header">
         <span>Circuit Radar</span>
-        <span style={{ color: '#a855f7', fontSize: '0.66rem' }}>● Jump Ramp</span>
+        <span style={{ color: track.hasJump ? '#a855f7' : '#22d3ee', fontSize: '0.66rem' }}>
+          {track.hasJump ? '● Jump Ramp' : '● Full-Grip GP'}
+        </span>
       </div>
-      <svg viewBox="-21 -23 41 44" style={{ width: '100%', height: 148, display: 'block' }}>
-        <path d={pathData} fill="none" stroke="rgba(148,163,184,0.28)" strokeWidth="2.4" strokeLinejoin="round" />
-        <path d={pathData} fill="none" stroke="rgba(226,232,240,0.65)" strokeWidth="0.6" strokeLinejoin="round" />
-        {jumpPath && <path d={jumpPath} fill="none" stroke="#a855f7" strokeWidth="1.4" strokeDasharray="1.1 0.8" />}
-        <line x1="-1.4" y1="4.61" x2="1.6" y2="4.61" stroke="#10b981" strokeWidth="0.9" />
+      <svg viewBox={`${vb.minX} ${vb.minZ} ${vb.width} ${vb.height}`} style={{ width: '100%', height: 148, display: 'block' }}>
+        <path d={pathData} fill="none" stroke="rgba(148,163,184,0.28)" strokeWidth={2.4 * sc} strokeLinejoin="round" />
+        <path d={pathData} fill="none" stroke="rgba(226,232,240,0.65)" strokeWidth={0.6 * sc} strokeLinejoin="round" />
+        {jumpPath && <path d={jumpPath} fill="none" stroke="#a855f7" strokeWidth={1.4 * sc} strokeDasharray={`${1.1 * sc} ${0.8 * sc}`} />}
+        {s0 && (
+          <line
+            x1={s0.x - s0.nx * flW}
+            y1={s0.z - s0.nz * flW}
+            x2={s0.x + s0.nx * flW}
+            y2={s0.z + s0.nz * flW}
+            stroke="#10b981"
+            strokeWidth={0.95 * sc}
+          />
+        )}
         {crashes.slice(-25).map((c, idx) => (
-          <circle key={`cr_${idx}`} cx={c.x} cy={c.z} r="0.55" fill="rgba(239,68,68,0.55)" />
+          <circle key={`cr_${idx}`} cx={c.x} cy={c.z} r={0.55 * sc} fill="rgba(239,68,68,0.55)" />
         ))}
         {rivals.map((r) => (
-          <circle key={r.id} cx={r.x} cy={r.z} r="0.85" fill="#f97316" stroke="#06090f" strokeWidth="0.3" />
+          <circle key={r.id} cx={r.x} cy={r.z} r={0.85 * sc} fill="#f97316" stroke="#06090f" strokeWidth={0.3 * sc} />
         ))}
-        {hero && <circle cx={hero.x} cy={hero.z} r="1.15" fill="#22d3ee" stroke="#ffffff" strokeWidth="0.45" />}
+        {hero && <circle cx={hero.x} cy={hero.z} r={1.15 * sc} fill="#22d3ee" stroke="#ffffff" strokeWidth={0.45 * sc} />}
       </svg>
     </div>
   );
 }
 
 export function SimulationPage() {
-  const track = useMemo(() => new RaceTrack(), []);
+  const [trackId, setTrackId] = useState(() => trainingStore.config.trackId || DEFAULT_TRACK_ID);
+  const [heroCarModel, setHeroCarModel] = useState(() => trainingStore.config.heroCarModel || DEFAULT_CAR_MODEL);
+  const track = useMemo(() => new RaceTrack(trackId), [trackId]);
   const agentRef = useRef(new PPOAgent(2026));
   const envRef = useRef(null);
 
@@ -234,11 +264,24 @@ export function SimulationPage() {
   const [cameraMode, setCameraMode] = useState('chase');
   const [showRays, setShowRays] = useState(true);
   const [showGhosts, setShowGhosts] = useState(true);
-  const [heroSlot, setHeroSlot] = useState(4);
-  const [rivalDifficulty, setRivalDifficulty] = useState('pro');
+  const [heroSlot, setHeroSlot] = useState(() => trainingStore.config.heroSlot ?? 4);
+  const [rivalDifficulty, setRivalDifficulty] = useState(() => trainingStore.config.rivalDifficulty ?? 'pro');
   const [evalMode, setEvalMode] = useState(false);
   const [turboProgress, setTurboProgress] = useState(null);
   const [outcomeBanner, setOutcomeBanner] = useState(null);
+
+  const onEpisodeCompleted = useCallback((rec) => {
+    trainingStore.recordEpisode(rec, agentRef.current.serialize(), true);
+    const bannerMap = {
+      WIN_1ST: { text: '1ST PLACE VICTORY! (+100)', tone: 'good' },
+      NOT_FIRST: { text: `FINISHED P${rec.rank} · NOT 1ST PENALTY (-35)`, tone: 'warn' },
+      CRASH: { text: 'CRASH FAILURE (-50 PENALTY)', tone: 'bad' },
+      OFF_TRACK: { text: 'OFF-TRACK FAILURE (-45 PENALTY)', tone: 'bad' },
+      STALL: { text: 'STALL / TIMEOUT (-30 PENALTY)', tone: 'bad' },
+    };
+    const msg = bannerMap[rec.outcome];
+    if (msg) setOutcomeBanner({ ...msg, key: rec.episode });
+  }, []);
 
   if (!envRef.current) {
     envRef.current = new RaceEnvironment(
@@ -246,22 +289,12 @@ export function SimulationPage() {
       agentRef.current,
       {
         heroSlot,
+        heroCarModel,
         rivalDifficulty,
         numGhostLearners: 4,
         evalDeterministic: false,
       },
-      (rec) => {
-        trainingStore.recordEpisode(rec, agentRef.current.serialize(), true);
-        const bannerMap = {
-          WIN_1ST: { text: '1ST PLACE VICTORY! (+100)', tone: 'good' },
-          NOT_FIRST: { text: `FINISHED P${rec.rank} · NOT 1ST PENALTY (-35)`, tone: 'warn' },
-          CRASH: { text: 'CRASH FAILURE (-50 PENALTY)', tone: 'bad' },
-          OFF_TRACK: { text: 'OFF-TRACK FAILURE (-45 PENALTY)', tone: 'bad' },
-          STALL: { text: 'STALL / TIMEOUT (-30 PENALTY)', tone: 'bad' },
-        };
-        const msg = bannerMap[rec.outcome];
-        if (msg) setOutcomeBanner({ ...msg, key: rec.episode });
-      }
+      onEpisodeCompleted
     );
   }
 
@@ -286,24 +319,59 @@ export function SimulationPage() {
     return () => clearTimeout(t);
   }, [outcomeBanner]);
 
+  const handleTrackChange = useCallback(
+    (newTrackId) => {
+      const nextTrack = new RaceTrack(newTrackId);
+      const nextCar = newTrackId !== 'stunt' && heroCarModel === 'f1_legacy' ? DEFAULT_CAR_MODEL : heroCarModel;
+      setTrackId(newTrackId);
+      if (nextCar !== heroCarModel) setHeroCarModel(nextCar);
+      const nextEnv = new RaceEnvironment(
+        nextTrack,
+        agentRef.current,
+        {
+          heroSlot,
+          heroCarModel: nextCar,
+          rivalDifficulty,
+          numGhostLearners: showGhosts ? 4 : 0,
+          evalDeterministic: evalMode,
+        },
+        onEpisodeCompleted
+      );
+      nextEnv.episodeNumber = episodes.length + 1;
+      envRef.current = nextEnv;
+      trainingStore.config = {
+        ...trainingStore.config,
+        trackId: newTrackId,
+        heroCarModel: nextCar,
+      };
+      setSnap(nextEnv.getSnapshot());
+      setOutcomeBanner({ text: `LOADED CIRCUIT: ${nextTrack.name.toUpperCase()}`, tone: 'good', key: Date.now() });
+    },
+    [heroSlot, heroCarModel, rivalDifficulty, showGhosts, evalMode, episodes.length, onEpisodeCompleted]
+  );
+
   useEffect(() => {
     const env = envRef.current;
     if (!env) return;
     const needsReset =
       env.config.heroSlot !== heroSlot ||
+      env.config.heroCarModel !== heroCarModel ||
       env.config.rivalDifficulty !== rivalDifficulty ||
       env.config.numGhostLearners !== (showGhosts ? 4 : 0);
     env.config.heroSlot = heroSlot;
+    env.config.heroCarModel = heroCarModel;
     env.config.rivalDifficulty = rivalDifficulty;
     env.config.numGhostLearners = showGhosts ? 4 : 0;
     env.config.evalDeterministic = evalMode;
     trainingStore.config = {
+      trackId,
+      heroCarModel,
       heroSlot,
       rivalDifficulty,
       numGhostLearners: env.config.numGhostLearners,
     };
     if (needsReset) env.resetEpisode();
-  }, [heroSlot, rivalDifficulty, showGhosts, evalMode]);
+  }, [trackId, heroCarModel, heroSlot, rivalDifficulty, showGhosts, evalMode]);
 
   const lastHudSyncRef = useRef(0);
   const handleFrameTick = useCallback(() => {
@@ -391,13 +459,18 @@ export function SimulationPage() {
     return [hero, ...rivals].sort((a, b) => a.rank - b.rank);
   }, [hero, rivals]);
 
-  const crashMarkers = useMemo(
-    () => episodes.filter((e) => e.crashX !== undefined).map((e) => ({ x: e.crashX, z: e.crashZ })),
-    [episodes]
+  const trackEpisodes = useMemo(
+    () => episodes.filter((e) => (e.trackId || 'japan') === trackId),
+    [episodes, trackId]
   );
 
-  const stage = getTrainingStage(episodes, agentRef.current.updateCount);
-  const winsCount = episodes.filter((e) => e.outcome === 'WIN_1ST').length;
+  const crashMarkers = useMemo(
+    () => trackEpisodes.filter((e) => e.crashX !== undefined).map((e) => ({ x: e.crashX, z: e.crashZ })),
+    [trackEpisodes]
+  );
+
+  const stage = getTrainingStage(trackEpisodes, agentRef.current.updateCount, track.hasJump);
+  const winsCount = trackEpisodes.filter((e) => e.outcome === 'WIN_1ST').length;
   const speedKmh = hero ? Math.round(Math.abs(hero.forwardSpeed) * 16.5) : 0;
 
   const activeBanner = outcomeBanner || snap?.lastEventBanner;
@@ -414,7 +487,9 @@ export function SimulationPage() {
       <div className="canvas-layer">
         <TrackCanvas
           envRef={envRef}
+          trackId={trackId}
           heroSlot={heroSlot}
+          heroCarModel={heroCarModel}
           cameraMode={cameraMode}
           showRays={showRays}
           showGhosts={showGhosts}
@@ -584,9 +659,30 @@ export function SimulationPage() {
 
           <div className="control-grid">
             <div>
+              <label className="field-lbl">Track Circuit</label>
+              <select className="dark-select" value={trackId} onChange={(e) => handleTrackChange(e.target.value)}>
+                <option value="japan">WKC Japan Circuit (New)</option>
+                <option value="stunt">Stunt Jump Track (Legacy)</option>
+              </select>
+            </div>
+            <div>
+              <label className="field-lbl">Hero Car Model</label>
+              <select className="dark-select" value={heroCarModel} onChange={(e) => setHeroCarModel(e.target.value)}>
+                {CAR_PACK_MODELS.map((m) => (
+                  <option key={m.id} value={m.id}>
+                    {m.name}
+                  </option>
+                ))}
+                {trackId === 'stunt' && <option value="f1_legacy">Legacy Low-Poly F1</option>}
+              </select>
+            </div>
+          </div>
+
+          <div className="control-grid">
+            <div>
               <label className="field-lbl">Start Grid Slot</label>
               <select className="dark-select" value={heroSlot} onChange={(e) => setHeroSlot(Number(e.target.value))}>
-                {GLB_STARTING_SLOTS.map((s) => (
+                {track.startingSlots.map((s) => (
                   <option key={s.slot} value={s.slot}>
                     {s.label}
                   </option>
@@ -647,7 +743,7 @@ export function SimulationPage() {
           <div className="btn-row">
             {[
               ['ep1_clueless', 'Ep 1 Clueless'],
-              ['first_jump', '1st Jump'],
+              [track.hasJump ? 'first_jump' : 'first_lap', track.hasJump ? '1st Jump' : '1st Full Lap'],
               ['first_win', '1st Win'],
               ['best_policy', 'Best Policy'],
             ].map(([k, lbl]) => (

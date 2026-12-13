@@ -1,4 +1,5 @@
 import json
+import os
 from pathlib import Path
 from flask import Flask, jsonify, request, send_from_directory
 from flask_cors import CORS
@@ -8,6 +9,7 @@ DATA_DIR = BASE_DIR / "data"
 DATA_DIR.mkdir(exist_ok=True)
 STATE_FILE = DATA_DIR / "training_state.json"
 DIST_DIR = BASE_DIR / "dist"
+ASSETS_DIR = BASE_DIR / "assets"
 
 app = Flask(__name__, static_folder=None)
 CORS(app)
@@ -19,6 +21,8 @@ def default_state():
         "checkpoints": {},
         "latest_agent": None,
         "config": {
+            "trackId": "japan",
+            "heroCarModel": "sport",
             "heroSlot": 4,
             "rivalDifficulty": "pro",
             "numGhostLearners": 4,
@@ -48,7 +52,22 @@ def save_state(state):
 
 @app.route("/assets/<path:filename>")
 def serve_assets(filename):
-    return send_from_directory(BASE_DIR / "assets", filename)
+    # Serve 3D GLB assets from ./assets and built JS/CSS bundles from ./dist/assets
+    if (ASSETS_DIR / filename).is_file():
+        return send_from_directory(ASSETS_DIR, filename)
+    dist_assets = DIST_DIR / "assets"
+    if (dist_assets / filename).is_file():
+        return send_from_directory(dist_assets, filename)
+    return jsonify({"error": f"Asset '{filename}' not found"}), 404
+
+
+@app.route("/api/health", methods=["GET"])
+def api_health():
+    return jsonify({
+        "status": "ok",
+        "distReady": (DIST_DIR / "index.html").is_file(),
+        "tracks": ["japan", "stunt"],
+    })
 
 
 @app.route("/api/state", methods=["GET"])
@@ -117,10 +136,21 @@ def serve_spa(path):
             return send_from_directory(DIST_DIR, "index.html")
     return jsonify({
         "service": "APEX-RL Flask Backend",
-        "frontend_dev": "http://localhost:5173",
-        "endpoints": ["/api/state", "/api/episode", "/api/reset", "/assets/low_poly_race_track.glb"],
+        "frontend_dev": "http://127.0.0.1:5173",
+        "endpoints": [
+            "/api/health",
+            "/api/state",
+            "/api/episode",
+            "/api/reset",
+            "/assets/kartrider_wkc_r07_japan.glb",
+            "/assets/generic_passenger_car_pack.glb",
+            "/assets/low_poly_race_track.glb",
+        ],
     })
 
 
 if __name__ == "__main__":
-    app.run(host="127.0.0.1", port=5000, debug=False, threaded=True)
+    env_port = os.environ.get("PORT")
+    port = int(env_port) if env_port else 5000
+    host = "0.0.0.0" if env_port else "127.0.0.1"
+    app.run(host=host, port=port, debug=False, threaded=True)
