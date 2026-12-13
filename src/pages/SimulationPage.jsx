@@ -304,9 +304,11 @@ export function SimulationPage() {
       setCheckpoints({ ...trainingStore.checkpoints });
     });
     trainingStore.hydrateFromServer(true).then((data) => {
-      if (data?.latest_agent && envRef.current) {
+      const hasSameTrack = data?.config?.trackId === envRef.current?.track?.id;
+      const trackEps = (data?.episodes || []).filter((e) => (e.trackId || 'stunt') === envRef.current?.track?.id);
+      if (data?.latest_agent && hasSameTrack && trackEps.length > 0 && envRef.current) {
         agentRef.current.deserialize(data.latest_agent);
-        envRef.current.episodeNumber = (data.episodes?.length || 0) + 1;
+        envRef.current.episodeNumber = trackEps.length + 1;
         envRef.current.resetEpisode();
       }
     });
@@ -460,7 +462,7 @@ export function SimulationPage() {
   }, [hero, rivals]);
 
   const trackEpisodes = useMemo(
-    () => episodes.filter((e) => (e.trackId || 'japan') === trackId),
+    () => episodes.filter((e) => (e.trackId || 'stunt') === trackId),
     [episodes, trackId]
   );
 
