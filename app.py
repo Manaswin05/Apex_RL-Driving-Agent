@@ -21,7 +21,6 @@ def default_state():
         "checkpoints": {},
         "latest_agent": None,
         "config": {
-            "trackId": "japan",
             "heroCarModel": "race_car_01",
             "botCarModel": "subaru_wrx_sti",
             "botOpacity": 0.30,
@@ -68,7 +67,7 @@ def api_health():
     return jsonify({
         "status": "ok",
         "distReady": (DIST_DIR / "index.html").is_file(),
-        "tracks": ["japan", "stunt"],
+        "track": "japan",
     })
 
 
@@ -148,7 +147,6 @@ def serve_spa(path):
             "/assets/kartrider_wkc_r07_japan.glb",
             "/assets/race_car_01.glb",
             "/assets/subaru_wrx_sti.glb",
-            "/assets/low_poly_race_track.glb",
         ],
     })
 

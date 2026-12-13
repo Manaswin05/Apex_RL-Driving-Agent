@@ -1,4 +1,4 @@
-import { DEFAULT_BOT_MODEL, DEFAULT_CAR_MODEL, DEFAULT_TRACK_ID } from '../sim/trackGeometry.js';
+import { DEFAULT_BOT_MODEL, DEFAULT_CAR_MODEL } from '../sim/trackGeometry.js';
 
 const LOCAL_STORAGE_KEY = 'apex_rl_state_v3';
 const CHANNEL_NAME = 'apex_rl_channel_v3';
@@ -14,7 +14,6 @@ export class TrainingStore {
     this.checkpoints = {};
     this.latestAgent = null;
     this.config = {
-      trackId: DEFAULT_TRACK_ID,
       heroCarModel: DEFAULT_CAR_MODEL,
       botCarModel: DEFAULT_BOT_MODEL,
       botOpacity: 0.30,
@@ -129,10 +128,6 @@ export class TrainingStore {
     if (rec.episode === 1 && !this.checkpoints.ep1_clueless) {
       this.checkpoints.ep1_clueless = serializedAgent;
       updatedCheckpoints.ep1_clueless = serializedAgent;
-    }
-    if (rec.jumpCleared && !this.checkpoints.first_jump) {
-      this.checkpoints.first_jump = serializedAgent;
-      updatedCheckpoints.first_jump = serializedAgent;
     }
     if ((rec.outcome === 'WIN_1ST' || rec.outcome === 'NOT_FIRST') && !this.checkpoints.first_lap) {
       this.checkpoints.first_lap = serializedAgent;

@@ -1,80 +1,19 @@
 /**
- * Closed-loop race track geometry, multi-circuit presets, spatial hash collision grids,
+ * WKC Japan Circuit closed-loop track geometry, spatial hash collision grids,
  * spline projection (overpass-aware), and GLB triangle ground collision.
  */
 
-export const CAR_PACK_MODELS = [
+export const CAR_MODELS = [
   { id: 'race_car_01', name: 'Race Car 01 (Main AI)', colorHex: '#22d3ee' },
   { id: 'subaru_wrx_sti', name: 'Subaru WRX STI (Bot)', colorHex: '#3b82f6' },
 ];
 
-export const DEFAULT_TRACK_ID = 'japan';
 export const DEFAULT_CAR_MODEL = 'race_car_01';
 export const DEFAULT_BOT_MODEL = 'subaru_wrx_sti';
 
-export const STUNT_STARTING_SLOTS = [
-  { slot: 1, carName: 'car 1_0', wheelName: 'wheel car_6', carModelId: 'subaru_wrx_sti', x: -0.43, y: 0.61, z: 6.15, yaw: 0, colorHex: '#3b82f6', label: 'P1 (Pole L)' },
-  { slot: 2, carName: 'car 2_3', wheelName: 'wheel car.001_7', carModelId: 'subaru_wrx_sti', x: 0.56, y: 0.61, z: 7.78, yaw: 0, colorHex: '#60a5fa', label: 'P2 (Row 1 R)' },
-  { slot: 3, carName: 'car 3_1', wheelName: 'wheel car.002_8', carModelId: 'subaru_wrx_sti', x: -0.43, y: 0.61, z: 9.26, yaw: 0, colorHex: '#3b82f6', label: 'P3 (Row 2 L)' },
-  { slot: 4, carName: 'car 4_2', wheelName: 'wheel car.003_9', carModelId: 'race_car_01', x: 0.56, y: 0.61, z: 10.84, yaw: 0, colorHex: '#22d3ee', label: 'P4 (Row 2 R · AI)' },
-  { slot: 5, carName: 'car 5_4', wheelName: 'wheel car.004_10', carModelId: 'subaru_wrx_sti', x: -0.44, y: 0.61, z: 12.27, yaw: 0, colorHex: '#3b82f6', label: 'P5 (Row 3 L)' },
-  { slot: 6, carName: 'car 6_5', wheelName: 'wheel car.005_11', carModelId: 'subaru_wrx_sti', x: 0.57, y: 0.61, z: 13.89, yaw: 0, colorHex: '#60a5fa', label: 'P6 (Row 3 R)' },
-];
-
-// Keep backward-compatible named export
-export const GLB_STARTING_SLOTS = STUNT_STARTING_SLOTS;
-
-const STUNT_WAYPOINTS = [
-  { x: 0.09, y: 0.60, z: 4.61, halfWidth: 1.32, tag: 'finish' },
-  { x: 0.09, y: 0.60, z: 1.00, halfWidth: 1.32 },
-  { x: 0.09, y: 0.90, z: -1.00, halfWidth: 1.32 },
-  { x: 0.09, y: 1.50, z: -3.20, halfWidth: 1.32 },
-  { x: 0.09, y: 1.85, z: -5.50, halfWidth: 1.32 },
-  { x: 0.09, y: 1.55, z: -8.00, halfWidth: 1.32 },
-  { x: 0.09, y: 0.90, z: -10.50, halfWidth: 1.32 },
-  { x: 0.09, y: 0.59, z: -12.50, halfWidth: 1.32 },
-  { x: 0.09, y: 0.59, z: -17.01, halfWidth: 1.34 },
-  { x: 0.72, y: 0.61, z: -18.75, halfWidth: 1.38 },
-  { x: 2.63, y: 0.61, z: -19.54, halfWidth: 1.40 },
-  { x: 4.54, y: 0.61, z: -18.75, halfWidth: 1.38 },
-  { x: 5.16, y: 0.59, z: -17.01, halfWidth: 1.34 },
-  { x: 5.16, y: 0.59, z: -13.75, halfWidth: 1.34 },
-  { x: 5.85, y: 0.61, z: -12.05, halfWidth: 1.38 },
-  { x: 7.50, y: 0.61, z: -11.35, halfWidth: 1.38 },
-  { x: 10.97, y: 0.61, z: -11.21, halfWidth: 1.34 },
-  { x: 12.65, y: 0.61, z: -10.48, halfWidth: 1.38 },
-  { x: 13.48, y: 0.60, z: -8.68, halfWidth: 1.34 },
-  { x: 14.08, y: 0.59, z: -5.20, halfWidth: 1.34 },
-  { x: 12.95, y: 0.59, z: -0.50, halfWidth: 1.34 },
-  { x: 13.50, y: 0.59, z: 3.87, halfWidth: 1.34 },
-  { x: 12.75, y: 0.61, z: 5.60, halfWidth: 1.38 },
-  { x: 10.97, y: 0.60, z: 6.40, halfWidth: 1.34 },
-  { x: 7.50, y: 0.59, z: 6.40, halfWidth: 1.32, tag: 'takeoff_ramp' },
-  { x: 4.50, y: 0.59, z: 6.40, halfWidth: 1.32, tag: 'takeoff_ramp' },
-  { x: 2.08, y: 1.66, z: 6.40, halfWidth: 1.32, tag: 'takeoff_lip' },
-  { x: -2.40, y: 2.25, z: 6.40, halfWidth: 1.45, tag: 'jump_gap' },
-  { x: -6.88, y: 1.69, z: 6.40, halfWidth: 1.35, tag: 'landing_lip' },
-  { x: -9.22, y: 0.62, z: 6.40, halfWidth: 1.32, tag: 'landing_ramp' },
-  { x: -12.88, y: 0.62, z: 6.40, halfWidth: 1.34 },
-  { x: -14.65, y: 0.63, z: 5.68, halfWidth: 1.38 },
-  { x: -15.41, y: 0.63, z: 3.87, halfWidth: 1.40 },
-  { x: -14.65, y: 0.63, z: 2.08, halfWidth: 1.38 },
-  { x: -12.88, y: 0.61, z: 1.35, halfWidth: 1.34 },
-  { x: -7.50, y: 0.61, z: 1.35, halfWidth: 1.34 },
-  { x: -5.72, y: 0.63, z: 2.08, halfWidth: 1.38 },
-  { x: -4.97, y: 0.61, z: 3.87, halfWidth: 1.34 },
-  { x: -4.97, y: 0.61, z: 9.00, halfWidth: 1.32 },
-  { x: -4.97, y: 0.61, z: 14.23, halfWidth: 1.34 },
-  { x: -4.23, y: 0.63, z: 16.00, halfWidth: 1.38 },
-  { x: -2.44, y: 0.63, z: 16.76, halfWidth: 1.40 },
-  { x: -0.65, y: 0.63, z: 16.00, halfWidth: 1.38 },
-  { x: 0.09, y: 0.61, z: 14.23, halfWidth: 1.32 },
-  { x: 0.09, y: 0.61, z: 9.50, halfWidth: 1.32 },
-];
-
 // Snapped directly from assets/kartrider_wkc_r07_japan.glb road surface triangles.
-// At the start straight (Z=-71..-53), the circuit splits around a central divider wall ([128]);
-// waypoints [44]..[47] stay cleanly centered on the wider Left Starting Grid track (wkc_road15).
+// At the start straight (Z=-71..-53), the circuit splits around central divider wall ([128]);
+// waypoints [44]..[47] stay centered on the wider Left Starting Grid track (wkc_road15).
 const JAPAN_WAYPOINTS = [
   { x: 89.20, y: 0.88, z: -49.45, halfWidth: 2.95, tag: 'finish' },
   { x: 94.18, y: 0.80, z: -45.77, halfWidth: 2.10 },
@@ -126,119 +65,63 @@ const JAPAN_WAYPOINTS = [
   { x: 85.00, y: 0.94, z: -53.50, halfWidth: 1.95 },
 ];
 
-export const TRACK_CONFIGS = {
-  japan: {
-    id: 'japan',
-    name: 'WKC Japan Circuit',
-    subtitle: 'Full-grip tarmac circuit with overpass crossover (No flawed jump)',
-    glbUrl: '/assets/kartrider_wkc_r07_japan.glb',
-    hasJump: false,
-    waypoints: JAPAN_WAYPOINTS,
-    subSteps: 8,
-    gridBounds: { minX: -4, maxX: 104, minZ: -92, maxZ: -28, cellSize: 2.0 },
-    viewBox: { minX: 1, minZ: -85, width: 97, height: 52 },
+export const TRACK_CONFIG = {
+  id: 'japan',
+  name: 'WKC Japan Circuit',
+  glbUrl: '/assets/kartrider_wkc_r07_japan.glb',
+  waypoints: JAPAN_WAYPOINTS,
+  subSteps: 8,
+  gridBounds: { minX: -4, maxX: 104, minZ: -92, maxZ: -28, cellSize: 2.0 },
+  viewBox: { minX: 1, minZ: -85, width: 97, height: 52 },
+  maxStepUp: 0.22,
+  wallMargin: 0.12,
+  barrierMinYOffset: -0.12,
+  barrierMaxYOffset: 0.42,
+  maxEpisodeSec: 54,
+  maxRayDist: 16.0,
+  nearLookDist: 3.6,
+  farLookDist: 8.8,
+  vehicleScale: 0.215,
+  physicsConfig: {
+    gravity: 11.4,
+    mass: 1220,
+    maxEngineForce: 21800,
+    maxBrakeForce: 23500,
+    maxSpeed: 15.8,
+    maxSteerAngle: 0.44,
+    wheelbase: 0.58,
+    halfTrack: 0.195,
+    cgHeight: 0.20,
+    aeroDragCoeff: 22.0,
+    aeroDownforceCoeff: 30.0,
+    rollingResistance: 115.0,
+    tireGripMu: 2.25,
+    cornerStiffnessF: 6.5,
+    cornerStiffnessR: 7.1,
+    carRadius: 0.22,
+    carCollisionRadius: 0.22,
+    wheelRadius: 0.074,
+    crashImpactSpeed: 0.58,
+    carCrashImpulse: 0.65,
+    damageThreshold: 0.75,
+    offTrackMargin: 0.25,
     maxStepUp: 0.22,
-    wallMargin: 0.12,
-    barrierMinYOffset: -0.12,
-    barrierMaxYOffset: 0.42,
-    maxEpisodeSec: 54,
-    maxRayDist: 16.0,
-    nearLookDist: 3.6,
-    farLookDist: 8.8,
-    vehicleScale: 0.215,
-    physicsConfig: {
-      gravity: 11.4,
-      mass: 1220,
-      maxEngineForce: 21800,
-      maxBrakeForce: 23500,
-      maxSpeed: 15.8,
-      maxSteerAngle: 0.44,
-      wheelbase: 0.58,
-      halfTrack: 0.195,
-      cgHeight: 0.20,
-      aeroDragCoeff: 22.0,
-      aeroDownforceCoeff: 30.0,
-      rollingResistance: 115.0,
-      tireGripMu: 2.25,
-      cornerStiffnessF: 6.5,
-      cornerStiffnessR: 7.1,
-      carRadius: 0.22,
-      carCollisionRadius: 0.22,
-      wheelRadius: 0.074,
-      crashImpactSpeed: 0.58,
-      carCrashImpulse: 0.65,
-      damageThreshold: 0.75,
-      offTrackMargin: 0.25,
-      maxStepUp: 0.22,
-    },
-    rivalSpeedRange: [9.2, 13.8],
-    camera: { chaseBack: 2.4, chaseUp: 1.05, lookAhead: 1.8, overviewPos: [50, 56, -12], overviewTarget: [50, 0.7, -60] },
   },
-  stunt: {
-    id: 'stunt',
-    name: 'Stunt Ramp Circuit (Legacy)',
-    subtitle: 'Original low-poly track with overpass & gap jump ramp',
-    glbUrl: '/assets/low_poly_race_track.glb',
-    hasJump: true,
-    waypoints: STUNT_WAYPOINTS,
-    subSteps: 10,
-    gridBounds: { minX: -26, maxX: 30, minZ: -26, maxZ: 30, cellSize: 2.0 },
-    viewBox: { minX: -18.5, minZ: -22.5, width: 35.5, height: 42 },
-    maxStepUp: 0.35,
-    wallMargin: 0.08,
-    barrierMinYOffset: -0.15,
-    barrierMaxYOffset: 0.55,
-    maxEpisodeSec: 42,
-    maxRayDist: 12.0,
-    nearLookDist: 2.8,
-    farLookDist: 6.0,
-    vehicleScale: 0.22,
-    startingSlots: STUNT_STARTING_SLOTS,
-    physicsConfig: {
-      gravity: 11.4,
-      mass: 1180,
-      maxEngineForce: 18800,
-      maxBrakeForce: 19200,
-      maxSpeed: 13.8,
-      maxSteerAngle: 0.40,
-      wheelbase: 0.68,
-      halfTrack: 0.22,
-      cgHeight: 0.22,
-      aeroDragCoeff: 28.0,
-      aeroDownforceCoeff: 24.0,
-      rollingResistance: 130.0,
-      tireGripMu: 1.85,
-      cornerStiffnessF: 5.5,
-      cornerStiffnessR: 6.2,
-      carRadius: 0.29,
-      carCollisionRadius: 0.27,
-      wheelRadius: 0.085,
-      crashImpactSpeed: 0.58,
-      carCrashImpulse: 0.65,
-      damageThreshold: 0.75,
-      offTrackMargin: 0.28,
-      maxStepUp: 0.35,
-    },
-    rivalSpeedRange: [5.5, 13.4],
-    camera: { chaseBack: 2.2, chaseUp: 0.95, lookAhead: 1.6, overviewPos: [0, 34, 24], overviewTarget: [0, 0.6, 0] },
+  camera: {
+    chaseBack: 2.4,
+    chaseUp: 1.05,
+    lookAhead: 1.8,
+    overviewPos: [50, 56, -12],
+    overviewTarget: [50, 0.7, -60],
   },
 };
 
-export function getTrackConfig(trackId = DEFAULT_TRACK_ID) {
-  return TRACK_CONFIGS[trackId] || TRACK_CONFIGS[DEFAULT_TRACK_ID];
-}
-
-/**
- * Closed-loop track circuit representation with arc-length LUT,
- * O(1) spatial hash grids for barriers, spline projection, and GLB mesh ground collision.
- */
 export class RaceTrack {
-  constructor(trackId = DEFAULT_TRACK_ID) {
-    const cfg = getTrackConfig(trackId);
+  constructor() {
+    const cfg = TRACK_CONFIG;
     this.config = cfg;
     this.id = cfg.id;
     this.name = cfg.name;
-    this.hasJump = cfg.hasJump;
     this.physicsConfig = cfg.physicsConfig;
     this.maxEpisodeSec = cfg.maxEpisodeSec;
     this.maxRayDist = cfg.maxRayDist;
@@ -262,7 +145,7 @@ export class RaceTrack {
     const waypoints = cfg.waypoints;
     const n = waypoints.length;
     const denseRaw = [];
-    const subSteps = cfg.subSteps || 10;
+    const subSteps = cfg.subSteps;
 
     for (let i = 0; i < n; i++) {
       const p0 = waypoints[(i - 1 + n) % n];
@@ -270,42 +153,19 @@ export class RaceTrack {
       const p2 = waypoints[(i + 1) % n];
       const p3 = waypoints[(i + 2) % n];
 
-      const linearSeg =
-        this.hasJump &&
-        (p1.tag === 'takeoff_lip' || p1.tag === 'jump_gap' || p2.tag === 'jump_gap' || p1.tag === 'takeoff_ramp');
-
       for (let step = 0; step < subSteps; step++) {
         const t = step / subSteps;
-        let x, y, z;
-        if (linearSeg) {
-          x = p1.x + (p2.x - p1.x) * t;
-          y = p1.y + (p2.y - p1.y) * t;
-          z = p1.z + (p2.z - p1.z) * t;
-        } else {
-          const t2 = t * t;
-          const t3 = t2 * t;
-          const cm = (a, b, c, d) =>
-            0.5 * (2 * b + (-a + c) * t + (2 * a - 5 * b + 4 * c - d) * t2 + (-a + 3 * b - 3 * c + d) * t3);
-          x = cm(p0.x, p1.x, p2.x, p3.x);
-          y = p1.y + (p2.y - p1.y) * t;
-          z = cm(p0.z, p1.z, p2.z, p3.z);
-        }
-        const hw1 = p1.halfWidth ?? 1.34;
-        const hw2 = p2.halfWidth ?? 1.34;
-        const isJumpGap =
-          this.hasJump &&
-          ((p1.tag === 'takeoff_lip' && t > 0.05) ||
-            (p1.tag === 'jump_gap' && p2.tag === 'landing_lip' && t < 0.95));
-        const isTakeoff = this.hasJump && (p1.tag === 'takeoff_ramp' || p1.tag === 'takeoff_lip' || p2.tag === 'takeoff_lip');
-        const isLanding = this.hasJump && (p1.tag === 'landing_lip' || p1.tag === 'landing_ramp' || p2.tag === 'landing_lip');
+        const t2 = t * t;
+        const t3 = t2 * t;
+        const cm = (a, b, c, d) =>
+          0.5 * (2 * b + (-a + c) * t + (2 * a - 5 * b + 4 * c - d) * t2 + (-a + 3 * b - 3 * c + d) * t3);
+        const hw1 = p1.halfWidth ?? 1.5;
+        const hw2 = p2.halfWidth ?? 1.5;
         denseRaw.push({
-          x,
-          y,
-          z,
+          x: cm(p0.x, p1.x, p2.x, p3.x),
+          y: p1.y + (p2.y - p1.y) * t,
+          z: cm(p0.z, p1.z, p2.z, p3.z),
           halfWidth: hw1 + (hw2 - hw1) * t,
-          isJumpGap,
-          isTakeoff,
-          isLanding,
         });
       }
     }
@@ -333,22 +193,17 @@ export class RaceTrack {
         nx: -tz,
         nz: tx,
         halfWidth: curr.halfWidth,
-        isJumpGap: curr.isJumpGap,
-        isTakeoffRamp: curr.isTakeoff,
-        isLandingRamp: curr.isLanding,
       };
       this.samples.push(smp);
 
-      if (!smp.isJumpGap && !smp.isTakeoffRamp && !smp.isLandingRamp) {
-        const cx = this.cellX(smp.x);
-        const cz = this.cellZ(smp.z);
-        for (let ox = -1; ox <= 1; ox++) {
-          for (let oz = -1; oz <= 1; oz++) {
-            const gx = cx + ox;
-            const gz = cz + oz;
-            if (gx >= 0 && gx < this.gridW && gz >= 0 && gz < this.gridH) {
-              this.sampleBuckets[gz * this.gridW + gx].push(smp);
-            }
+      const cx = this.cellX(smp.x);
+      const cz = this.cellZ(smp.z);
+      for (let ox = -1; ox <= 1; ox++) {
+        for (let oz = -1; oz <= 1; oz++) {
+          const gx = cx + ox;
+          const gz = cz + oz;
+          if (gx >= 0 && gx < this.gridW && gz >= 0 && gz < this.gridH) {
+            this.sampleBuckets[gz * this.gridW + gx].push(smp);
           }
         }
       }
@@ -357,33 +212,21 @@ export class RaceTrack {
     const first = denseRaw[0];
     this.totalLength = cumS + Math.hypot(first.x - last.x, first.z - last.z);
 
-    if (this.hasJump) {
-      const takeoffIdx = this.samples.findIndex((smp) => smp.isJumpGap);
-      const landIdx = this.samples.findIndex((smp, idx) => idx > takeoffIdx && !smp.isJumpGap);
-      this.jumpTakeoffS = takeoffIdx >= 0 ? this.samples[takeoffIdx].s : 70;
-      this.jumpLandingS = landIdx >= 0 ? this.samples[landIdx].s : 78;
-    } else {
-      this.jumpTakeoffS = null;
-      this.jumpLandingS = null;
-    }
-
-    this.startingSlots = cfg.startingSlots ? cfg.startingSlots.map((s) => ({ ...s })) : this.generateGridSlots();
+    this.startingSlots = this.generateGridSlots();
     this.buildBoundaryBarriers();
   }
 
   cellX(x) {
     const idx = Math.floor((x - this.gridBounds.minX) / this.cellSz);
-    return idx < 0 ? 0 : idx >= this.gridW ? this.gridW - 1 : idx;
+    return !Number.isFinite(idx) || idx < 0 ? 0 : idx >= this.gridW ? this.gridW - 1 : idx;
   }
 
   cellZ(z) {
     const idx = Math.floor((z - this.gridBounds.minZ) / this.cellSz);
-    return idx < 0 ? 0 : idx >= this.gridH ? this.gridH - 1 : idx;
+    return !Number.isFinite(idx) || idx < 0 ? 0 : idx >= this.gridH ? this.gridH - 1 : idx;
   }
 
   generateGridSlots() {
-    // 6-car staggered F1 grid cleanly spaced inside Left starting grid straight (wkc_road15)
-    // Giving solid physics clean clearance around race_car_01 + 5 translucent Subaru bots
     const slots = [];
     for (let i = 0; i < 6; i++) {
       const backDist = 3.8 + i * 2.55;
@@ -394,7 +237,7 @@ export class RaceTrack {
       const smp = this.sampleAtS(this.totalLength - backDist);
       slots.push({
         slot: i + 1,
-        carModelId: i === 3 ? 'race_car_01' : 'subaru_wrx_sti',
+        carModelId: i === 3 ? DEFAULT_CAR_MODEL : DEFAULT_BOT_MODEL,
         x: Number((smp.x + smp.nx * latOff).toFixed(2)),
         y: Number(smp.y.toFixed(2)),
         z: Number((smp.z + smp.nz * latOff).toFixed(2)),
@@ -408,13 +251,12 @@ export class RaceTrack {
 
   buildBoundaryBarriers() {
     const n = this.samples.length;
-    const wallMargin = this.config.wallMargin ?? 0.08;
-    const minOff = this.config.barrierMinYOffset ?? -0.15;
-    const maxOff = this.config.barrierMaxYOffset ?? 0.50;
+    const wallMargin = this.config.wallMargin;
+    const minOff = this.config.barrierMinYOffset;
+    const maxOff = this.config.barrierMaxYOffset;
 
     const addBarrier = (b) => {
-      const id = this.barriers.length;
-      b.id = id;
+      b.id = this.barriers.length;
       this.barriers.push(b);
       const gx0 = this.cellX(Math.min(b.x1, b.x2) - 0.35);
       const gx1 = this.cellX(Math.max(b.x1, b.x2) + 0.35);
@@ -430,49 +272,22 @@ export class RaceTrack {
     for (let i = 0; i < n; i += 2) {
       const a = this.samples[i];
       const b = this.samples[(i + 2) % n];
-      if (a.isJumpGap || b.isJumpGap) continue;
-
       const avgY = 0.5 * (a.y + b.y);
       const minY = avgY + minOff;
       const maxY = avgY + maxOff;
       const aw = a.halfWidth + wallMargin;
       const bw = b.halfWidth + wallMargin;
 
-      addBarrier({
-        x1: a.x - a.nx * aw,
-        z1: a.z - a.nz * aw,
-        x2: b.x - b.nx * bw,
-        z2: b.z - b.nz * bw,
-        minY,
-        maxY,
-        kind: avgY > 0.85 ? 'bridge_rail' : 'fence',
-      });
-      addBarrier({
-        x1: a.x + a.nx * aw,
-        z1: a.z + a.nz * aw,
-        x2: b.x + b.nx * bw,
-        z2: b.z + b.nz * bw,
-        minY,
-        maxY,
-        kind: avgY > 0.85 ? 'bridge_rail' : 'fence',
-      });
+      addBarrier({ x1: a.x - a.nx * aw, z1: a.z - a.nz * aw, x2: b.x - b.nx * bw, z2: b.z - b.nz * bw, minY, maxY });
+      addBarrier({ x1: a.x + a.nx * aw, z1: a.z + a.nz * aw, x2: b.x + b.nx * bw, z2: b.z + b.nz * bw, minY, maxY });
     }
 
-    if (this.id === 'japan') {
-      // Explicit collision barrier for central divider wall separating Left starting grid and Right bypass lane
-      addBarrier({ x1: 76.44, z1: -71.29, x2: 87.95, z2: -52.82, minY: 0.75, maxY: 1.85, kind: 'fence' });
-    }
-
-    if (this.hasJump) {
-      addBarrier({ x1: -1.75, z1: 3.85, x2: -1.45, z2: 4.15, minY: 0.4, maxY: 2.9, kind: 'pillar' });
-      addBarrier({ x1: 1.62, z1: 3.85, x2: 1.95, z2: 4.15, minY: 0.4, maxY: 2.9, kind: 'pillar' });
-    }
+    // Physical divider fence separating Left starting grid (wkc_road15) and Right bypass lane
+    addBarrier({ x1: 76.44, z1: -71.29, x2: 87.95, z2: -52.82, minY: 0.75, maxY: 1.85 });
   }
 
   getNearbyBarriers(x, z) {
-    const cx = this.cellX(x);
-    const cz = this.cellZ(z);
-    return this.barrierBuckets[cz * this.gridW + cx];
+    return this.barrierBuckets[this.cellZ(z) * this.gridW + this.cellX(x)];
   }
 
   attachGLBScene(root, THREE) {
@@ -486,8 +301,6 @@ export class RaceTrack {
     const norm = new THREE.Vector3();
 
     let count = 0;
-    const isStunt = this.id === 'stunt';
-
     root.traverse((obj) => {
       if (!obj.isMesh) return;
       const parentName = (obj.parent?.name || obj.name || '').toLowerCase();
@@ -495,20 +308,11 @@ export class RaceTrack {
         ? obj.material.map((m) => (m?.name || '').toLowerCase())
         : [(obj.material?.name || '').toLowerCase()];
 
-      let isRoad = false;
-      let isEarthShoulder = false;
-      let isRamp = false;
+      const isRoad = matNames.some((mn) => mn.includes('road')) || parentName.includes('road');
+      const isEarth = !isRoad && matNames.some((mn) => mn.includes('tilegrass'));
+      if (!isRoad && !isEarth) return;
 
-      if (isStunt) {
-        isRoad = ['bridge', 'springboard', 'road', 'crooked'].some((kw) => parentName.includes(kw));
-        isRamp = parentName.includes('springboard');
-      } else {
-        isRoad = matNames.some((mn) => mn.includes('road')) || parentName.includes('road');
-        isEarthShoulder = !isRoad && matNames.some((mn) => mn.includes('tilegrass'));
-      }
-      if (!isRoad && !isEarthShoulder) return;
-
-      const surfaceType = isRamp ? 'ramp' : isEarthShoulder ? 'earth' : 'road';
+      const surfaceType = isEarth ? 'earth' : 'road';
       const geom = obj.geometry;
       const pos = geom?.attributes?.position;
       if (!pos) return;
@@ -532,18 +336,16 @@ export class RaceTrack {
         if (len < 1e-6) continue;
         norm.divideScalar(len);
         if (norm.y < 0.45) continue;
-        if (isStunt && parentName.includes('bridge') && Math.max(vA.y, vB.y, vC.y) > 1.92) continue;
 
-        if (!isStunt && isRoad) {
-          // Reject floating/decorative non-track road segments (e.g. isolated background strips)
+        if (isRoad) {
           const cxTri = (vA.x + vB.x + vC.x) / 3;
           const cyTri = (vA.y + vB.y + vC.y) / 3;
           const czTri = (vA.z + vB.z + vC.z) / 3;
-          const proj = this.projectXZ(cxTri, czTri, undefined, false, cyTri);
-          if (proj.distSq > 25.0) continue;
+          if (this.projectXZ(cxTri, czTri, undefined, cyTri).distSq > 25.0) continue;
+          count++;
         }
 
-        const tri = {
+        this.insertTriIntoGrid({
           ax: vA.x, ay: vA.y, az: vA.z,
           bx: vB.x, by: vB.y, bz: vB.z,
           cx: vC.x, cy: vC.y, cz: vC.z,
@@ -553,9 +355,7 @@ export class RaceTrack {
           minZ: Math.min(vA.z, vB.z, vC.z),
           maxZ: Math.max(vA.z, vB.z, vC.z),
           surfaceType,
-        };
-        this.insertTriIntoGrid(tri);
-        if (isRoad) count++;
+        });
       }
     });
 
@@ -580,7 +380,7 @@ export class RaceTrack {
     }
   }
 
-  sampleGround(x, refY, z, maxStepUp = this.config.maxStepUp ?? 0.35) {
+  sampleGround(x, refY, z, maxStepUp = this.config.maxStepUp) {
     if (this.useTriangles) {
       const gx = Math.floor(x / this.gridCellSize);
       const gz = Math.floor(z / this.gridCellSize);
@@ -592,82 +392,20 @@ export class RaceTrack {
           const t = list[i];
           if (x < t.minX || x > t.maxX || z < t.minZ || z > t.maxZ) continue;
           const yHit = intersectTriVertical(x, z, t);
-          if (yHit === null) continue;
-          if (yHit <= refY + maxStepUp && yHit > bestY) {
+          if (yHit !== null && yHit <= refY + maxStepUp && yHit > bestY) {
             bestY = yHit;
             bestTri = t;
           }
         }
         if (bestTri) {
-          return {
-            hit: true,
-            y: bestY,
-            nx: bestTri.nx,
-            ny: bestTri.ny,
-            nz: bestTri.nz,
-            surfaceType: bestTri.surfaceType,
-          };
+          return { hit: true, y: bestY, nx: bestTri.nx, ny: bestTri.ny, nz: bestTri.nz, surfaceType: bestTri.surfaceType };
         }
       }
     }
     return this.sampleAnalyticGround(x, refY, z, maxStepUp);
   }
 
-  sampleAnalyticGround(x, refY, z, maxStepUp = this.config.maxStepUp ?? 0.35) {
-    if (this.id === 'stunt') {
-      if (x >= 2.05 && x <= 10.98 && z >= 4.80 && z <= 7.99) {
-        let y = 0.59;
-        let nx = 0;
-        let ny = 1;
-        if (x < 4.5) {
-          const u = (4.5 - x) / (4.5 - 2.08);
-          y = 0.59 + 1.074 * (u * u);
-          const dyDx = (-2 * 1.074 * u) / (4.5 - 2.08);
-          const inv = 1 / Math.hypot(dyDx, 1);
-          nx = -dyDx * inv;
-          ny = inv;
-        }
-        if (y <= refY + maxStepUp) {
-          return { hit: true, y, nx, ny, nz: 0, surfaceType: 'ramp' };
-        }
-      }
-
-      if (x >= -9.23 && x <= -6.86 && z >= 4.80 && z <= 7.99) {
-        const u = Math.max(0, (x - -9.22) / (-6.88 - -9.22));
-        const y = 0.62 + 1.074 * (u * u);
-        const dyDx = (2 * 1.074 * u) / (-6.88 - -9.22);
-        const inv = 1 / Math.hypot(dyDx, 1);
-        if (y <= refY + maxStepUp) {
-          return { hit: true, y, nx: -dyDx * inv, ny: inv, nz: 0, surfaceType: 'ramp' };
-        }
-      }
-
-      if (x >= -12.90 && x <= -9.20 && z >= 4.80 && z <= 7.99) {
-        if (0.62 <= refY + maxStepUp) {
-          return { hit: true, y: 0.62, nx: 0, ny: 1, nz: 0, surfaceType: 'road' };
-        }
-      }
-
-      if (x >= -1.49 && x <= 1.68 && z >= -17.01 && z <= 14.23) {
-        let y = 0.60;
-        let nz = 0;
-        let ny = 1;
-        if (z >= -11.5 && z <= 0.5) {
-          const u = (z - -5.5) / 6.0;
-          const c = Math.cos(u * Math.PI * 0.5);
-          y = 0.59 + 1.26 * c * c;
-          const dyDz = 1.26 * 2 * c * -Math.sin(u * Math.PI * 0.5) * ((Math.PI * 0.5) / 6.0);
-          const inv = 1 / Math.hypot(dyDz, 1);
-          nz = -dyDz * inv;
-          ny = inv;
-        }
-        if (y <= refY + maxStepUp) {
-          return { hit: true, y, nx: 0, ny, nz, surfaceType: 'road' };
-        }
-      }
-    }
-
-    // Fast O(1) overpass-aware bucket check against road corridor spline
+  sampleAnalyticGround(x, refY, z, maxStepUp = this.config.maxStepUp) {
     const bucket = this.sampleBuckets[this.cellZ(z) * this.gridW + this.cellX(x)];
     if (bucket.length > 0) {
       let bestSmp = null;
@@ -687,8 +425,7 @@ export class RaceTrack {
       if (bestSmp) {
         const lat = Math.abs((x - bestSmp.x) * bestSmp.nx + (z - bestSmp.z) * bestSmp.nz);
         const lon = Math.abs((x - bestSmp.x) * bestSmp.tx + (z - bestSmp.z) * bestSmp.tz);
-        const onRoad = lat <= bestSmp.halfWidth + 0.16 && lon <= 0.95;
-        if (onRoad) {
+        if (lat <= bestSmp.halfWidth + 0.16 && lon <= 0.95) {
           return { hit: true, y: bestSmp.y, nx: 0, ny: 1, nz: 0, surfaceType: 'road' };
         }
         if (lat <= bestSmp.halfWidth + 1.2 && lon <= 1.2) {
@@ -697,17 +434,8 @@ export class RaceTrack {
       }
     }
 
-    if (this.id === 'stunt') {
-      const earthY = Math.abs(x) < 3.5 && z > -9 && z < -2 ? 0.12 : 0.53;
-      if (earthY <= refY + maxStepUp) {
-        return { hit: true, y: earthY, nx: 0, ny: 1, nz: 0, surfaceType: 'earth' };
-      }
-      return { hit: false, y: -10, nx: 0, ny: 1, nz: 0, surfaceType: 'none' };
-    }
-
-    const fallbackY = 0.25;
-    if (fallbackY <= refY + maxStepUp) {
-      return { hit: true, y: fallbackY, nx: 0, ny: 1, nz: 0, surfaceType: 'earth' };
+    if (0.25 <= refY + maxStepUp) {
+      return { hit: true, y: 0.25, nx: 0, ny: 1, nz: 0, surfaceType: 'earth' };
     }
     return { hit: false, y: -10, nx: 0, ny: 1, nz: 0, surfaceType: 'none' };
   }
@@ -740,32 +468,27 @@ export class RaceTrack {
       nx: -utz,
       nz: utx,
       halfWidth: a.halfWidth + (b.halfWidth - a.halfWidth) * t,
-      isJumpGap: t < 0.5 ? a.isJumpGap : b.isJumpGap,
-      isTakeoffRamp: a.isTakeoffRamp || b.isTakeoffRamp,
-      isLandingRamp: a.isLandingRamp || b.isLandingRamp,
     };
   }
 
-  projectXZ(x, z, hintS, ignoreJumpGap = false, refY = undefined) {
+  projectXZ(x, z, hintS, refY = undefined) {
     let bestIdx = 0;
     let bestDistSq = Infinity;
     const n = this.samples.length;
 
-    const denseN = this.samples.length;
-    if (hintS !== undefined && denseN > 0) {
+    if (hintS !== undefined && n > 0) {
       const hintWrapped = ((hintS % this.totalLength) + this.totalLength) % this.totalLength;
       let lo = 0;
-      let hi = denseN - 1;
+      let hi = n - 1;
       while (lo < hi) {
         const mid = (lo + hi + 1) >> 1;
         if (this.samples[mid].s <= hintWrapped) lo = mid;
         else hi = mid - 1;
       }
-      const windowRadius = this.id === 'japan' ? 20 : 42;
+      const windowRadius = 20;
       for (let offset = -windowRadius; offset <= windowRadius; offset++) {
-        const idx = (lo + offset + denseN) % denseN;
+        const idx = (lo + offset + n) % n;
         const smp = this.samples[idx];
-        if (ignoreJumpGap && smp.isJumpGap) continue;
         const dx = x - smp.x;
         const dz = z - smp.z;
         const dy = refY !== undefined ? (smp.y - refY) * 2.8 : 0;
@@ -778,7 +501,6 @@ export class RaceTrack {
     } else {
       for (let i = 0; i < n; i++) {
         const smp = this.samples[i];
-        if (ignoreJumpGap && smp.isJumpGap) continue;
         const dx = x - smp.x;
         const dz = z - smp.z;
         const dy = refY !== undefined ? (smp.y - refY) * 2.8 : 0;
@@ -804,18 +526,14 @@ export class RaceTrack {
     for (let s = 0; s <= steps; s++) {
       const d = Math.min(maxDist, s * 1.5);
       if (d > closest) break;
-      const cx = this.cellX(ox + dx * d);
-      const cz = this.cellZ(oz + dz * d);
-      const bucket = this.barrierBuckets[cz * this.gridW + cx];
+      const bucket = this.barrierBuckets[this.cellZ(oz + dz * d) * this.gridW + this.cellX(ox + dx * d)];
       for (let i = 0; i < bucket.length; i++) {
         const b = bucket[i];
         if (seen.has(b.id)) continue;
         seen.add(b.id);
         if (oy > b.maxY + 0.08 || oy + 0.24 < b.minY) continue;
         const hitT = raySegmentIntersect2D(ox, oz, dx, dz, b.x1, b.z1, b.x2, b.z2);
-        if (hitT !== null && hitT < closest) {
-          closest = hitT;
-        }
+        if (hitT !== null && hitT < closest) closest = hitT;
       }
     }
     return closest;
@@ -841,8 +559,7 @@ function intersectTriVertical(x, z, t) {
   const inv = 1 / denom;
   const u = (dot11 * dot02 - dot01 * dot12) * inv;
   const v = (dot00 * dot12 - dot01 * dot02) * inv;
-  const eps = -0.002;
-  if (u >= eps && v >= eps && u + v <= 1.004) {
+  if (u >= -0.002 && v >= -0.002 && u + v <= 1.004) {
     return t.ay + u * (t.cy - t.ay) + v * (t.by - t.ay);
   }
   return null;

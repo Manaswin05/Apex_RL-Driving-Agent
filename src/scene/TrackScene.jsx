@@ -5,8 +5,7 @@ import { OrbitControls, useGLTF } from '@react-three/drei';
 import {
   DEFAULT_BOT_MODEL,
   DEFAULT_CAR_MODEL,
-  DEFAULT_TRACK_ID,
-  getTrackConfig,
+  TRACK_CONFIG,
 } from '../sim/trackGeometry.js';
 
 function cloneMeshesWithTransform(nodesOrMeshes, transformMatrix, materialOverrideMap = null, opacityOverride = null) {
@@ -66,115 +65,6 @@ function computeLocalBounds(bodyParts) {
 }
 
 /**
- * Extracts legacy low_poly_race_track.glb car template (body + 4 wheel hubs).
- */
-function extractLegacyVehicleTemplate(sceneRoot, carNodeName, wheelNodeName) {
-  sceneRoot.updateMatrixWorld(true);
-  const carObj = sceneRoot.getObjectByName(carNodeName);
-  const wheelObj = sceneRoot.getObjectByName(wheelNodeName);
-
-  const findMesh = (node) => {
-    let found = null;
-    node?.traverse((c) => {
-      if (!found && c.isMesh) found = c;
-    });
-    return found;
-  };
-
-  const carMesh = findMesh(carObj);
-  const wheelMesh = findMesh(wheelObj);
-  if (!carMesh || !wheelMesh) return null;
-
-  carMesh.visible = false;
-  wheelMesh.visible = false;
-
-  wheelMesh.updateMatrixWorld(true);
-  const wGeom = wheelMesh.geometry;
-  const wPos = wGeom.attributes.position;
-  const wMat = wheelMesh.matrixWorld;
-  const tmp = new THREE.Vector3();
-
-  let minX = Infinity, maxX = -Infinity;
-  let minY = Infinity, maxY = -Infinity;
-  let minZ = Infinity, maxZ = -Infinity;
-
-  for (let i = 0; i < wPos.count; i++) {
-    tmp.fromBufferAttribute(wPos, i).applyMatrix4(wMat);
-    if (tmp.x < minX) minX = tmp.x;
-    if (tmp.x > maxX) maxX = tmp.x;
-    if (tmp.y < minY) minY = tmp.y;
-    if (tmp.y > maxY) maxY = tmp.y;
-    if (tmp.z < minZ) minZ = tmp.z;
-    if (tmp.z > maxZ) maxZ = tmp.z;
-  }
-
-  const cx = 0.5 * (minX + maxX);
-  const cz = 0.5 * (minZ + maxZ);
-  const y0 = minY;
-
-  carMesh.updateMatrixWorld(true);
-  const bodyGeom = carMesh.geometry.clone();
-  const invOrigin = new THREE.Matrix4().makeTranslation(-cx, -y0, -cz).multiply(carMesh.matrixWorld);
-  bodyGeom.applyMatrix4(invOrigin);
-  if (!bodyGeom.attributes.normal) bodyGeom.computeVertexNormals();
-
-  const quadBuckets = {
-    FL: { pos: [], norm: [], uv: [], sumX: 0, sumY: 0, sumZ: 0, cnt: 0 },
-    FR: { pos: [], norm: [], uv: [], sumX: 0, sumY: 0, sumZ: 0, cnt: 0 },
-    RL: { pos: [], norm: [], uv: [], sumX: 0, sumY: 0, sumZ: 0, cnt: 0 },
-    RR: { pos: [], norm: [], uv: [], sumX: 0, sumY: 0, sumZ: 0, cnt: 0 },
-  };
-
-  const wNorm = wGeom.attributes.normal;
-  const wUv = wGeom.attributes.uv;
-  const wIdx = wGeom.index;
-  const normalMat = new THREE.Matrix3().getNormalMatrix(wMat);
-  const triCount = wIdx ? wIdx.count / 3 : wPos.count / 3;
-
-  const v0 = new THREE.Vector3(), v1 = new THREE.Vector3(), v2 = new THREE.Vector3(), nVec = new THREE.Vector3();
-  for (let t = 0; t < triCount; t++) {
-    const i0 = wIdx ? wIdx.getX(t * 3) : t * 3;
-    const i1 = wIdx ? wIdx.getX(t * 3 + 1) : t * 3 + 1;
-    const i2 = wIdx ? wIdx.getX(t * 3 + 2) : t * 3 + 2;
-    v0.fromBufferAttribute(wPos, i0).applyMatrix4(wMat);
-    v1.fromBufferAttribute(wPos, i1).applyMatrix4(wMat);
-    v2.fromBufferAttribute(wPos, i2).applyMatrix4(wMat);
-    const key = ((v0.z + v1.z + v2.z) / 3 - cz < 0 ? 'F' : 'R') + ((v0.x + v1.x + v2.x) / 3 - cx < 0 ? 'L' : 'R');
-    const b = quadBuckets[key];
-    for (const item of [{ v: v0, idx: i0 }, { v: v1, idx: i1 }, { v: v2, idx: i2 }]) {
-      const lx = item.v.x - cx, ly = item.v.y - y0, lz = item.v.z - cz;
-      b.pos.push(lx, ly, lz);
-      b.sumX += lx; b.sumY += ly; b.sumZ += lz; b.cnt++;
-      if (wNorm) {
-        nVec.fromBufferAttribute(wNorm, item.idx).applyMatrix3(normalMat).normalize();
-        b.norm.push(nVec.x, nVec.y, nVec.z);
-      }
-      if (wUv) b.uv.push(wUv.getX(item.idx), wUv.getY(item.idx));
-    }
-  }
-
-  const wheels = {};
-  for (const [key, b] of Object.entries(quadBuckets)) {
-    const hub = [b.sumX / Math.max(1, b.cnt), b.sumY / Math.max(1, b.cnt), b.sumZ / Math.max(1, b.cnt)];
-    const centeredPos = new Float32Array(b.pos.length);
-    for (let i = 0; i < b.pos.length; i += 3) {
-      centeredPos[i] = b.pos[i] - hub[0];
-      centeredPos[i + 1] = b.pos[i + 1] - hub[1];
-      centeredPos[i + 2] = b.pos[i + 2] - hub[2];
-    }
-    const g = new THREE.BufferGeometry();
-    g.setAttribute('position', new THREE.BufferAttribute(centeredPos, 3));
-    if (b.norm.length === b.pos.length) g.setAttribute('normal', new THREE.BufferAttribute(new Float32Array(b.norm), 3));
-    else g.computeVertexNormals();
-    if (b.uv.length > 0) g.setAttribute('uv', new THREE.BufferAttribute(new Float32Array(b.uv), 2));
-    wheels[key] = { hub, parts: [{ geometry: g, material: wheelMesh.material }], caliperParts: [] };
-  }
-
-  const bodyParts = [{ geometry: bodyGeom, material: carMesh.material }];
-  return { id: carNodeName, bodyParts, wheels, bounds: computeLocalBounds(bodyParts), clonedMaterials: [] };
-}
-
-/**
  * Extracts assets/race_car_01.glb (+Z forward -> rotated Math.PI to -Z forward).
  * Separates rotating tires/rims/discs from non-spinning brake calipers on FL/FR/RL/RR.
  */
@@ -216,8 +106,6 @@ function extractRaceCar01Template(sceneRoot, targetScale = 0.215, opacityOverrid
   const tireCenters = [];
   let minWheelY = Infinity;
   for (const tag of ['tire_lf', 'tire_rf', 'tire_lr', 'tire_rr']) {
-    const tObj = sceneRoot.traverse((o) => o);
-    void tObj;
     const matches = wheelMeshes.filter((m) => (m.name || '').toLowerCase().includes(tag) || (m.parent?.name || '').toLowerCase().includes(tag));
     const box = new THREE.Box3();
     for (const m of matches) box.expandByObject(m);
@@ -635,72 +523,12 @@ function LidarVisualizer({ envRef, visible }) {
   );
 }
 
-function JumpArcTrail({ envRef }) {
-  const maxPts = 120;
-  const lineRef = useRef();
-  const pointsRef = useRef([]);
-  const lastEpRef = useRef(0);
-
-  const { geometry, posAttr } = useMemo(() => {
-    const geom = new THREE.BufferGeometry();
-    const positions = new Float32Array(maxPts * 3);
-    geom.setAttribute('position', new THREE.BufferAttribute(positions, 3));
-    geom.setDrawRange(0, 0);
-    return { geometry: geom, posAttr: geom.attributes.position };
-  }, []);
-
-  useFrame(() => {
-    const env = envRef.current;
-    if (!env || !env.hero || !lineRef.current) return;
-    if (!env.track?.hasJump) {
-      lineRef.current.visible = false;
-      return;
-    }
-    lineRef.current.visible = true;
-    if (env.episodeNumber !== lastEpRef.current) {
-      lastEpRef.current = env.episodeNumber;
-      pointsRef.current = [];
-      geometry.setDrawRange(0, 0);
-    }
-
-    const h = env.hero;
-    if (!h.grounded || h.onTakeoffRamp || h.onLandingRamp) {
-      const pts = pointsRef.current;
-      const last = pts[pts.length - 1];
-      if (!last || Math.hypot(h.x - last.x, h.y - last.y, h.z - last.z) > 0.18) {
-        pts.push({ x: h.x, y: h.y + 0.12, z: h.z });
-        if (pts.length > maxPts) pts.shift();
-        for (let i = 0; i < pts.length; i++) {
-          posAttr.setXYZ(i, pts[i].x, pts[i].y, pts[i].z);
-        }
-        posAttr.needsUpdate = true;
-        geometry.setDrawRange(0, pts.length);
-      }
-    }
-  });
-
-  return (
-    <line ref={lineRef} geometry={geometry}>
-      <lineBasicMaterial color="#a855f7" transparent opacity={0.9} linewidth={2} />
-    </line>
-  );
-}
-
-function CameraRig({ envRef, cameraMode, trackConfig }) {
+function CameraRig({ envRef, cameraMode }) {
   const { camera } = useThree();
-  const camCfg = trackConfig.camera;
+  const camCfg = TRACK_CONFIG.camera;
   const smoothPos = useRef(new THREE.Vector3(...camCfg.overviewPos));
   const smoothLook = useRef(new THREE.Vector3(...camCfg.overviewTarget));
   const orbitRef = useRef();
-  const prevTrackRef = useRef(trackConfig.id);
-
-  useEffect(() => {
-    if (prevTrackRef.current !== trackConfig.id) {
-      prevTrackRef.current = trackConfig.id;
-      smoothPos.current.set(...trackConfig.camera.overviewPos);
-      smoothLook.current.set(...trackConfig.camera.overviewTarget);
-    }
-  }, [trackConfig]);
 
   useFrame((state, delta) => {
     const env = envRef.current;
@@ -721,8 +549,7 @@ function CameraRig({ envRef, cameraMode, trackConfig }) {
       desiredLook.set(h.x + fx * (camCfg.lookAhead ?? 2.2), h.y + 0.38, h.z + fz * (camCfg.lookAhead ?? 2.2));
     } else if (cameraMode === 'tv') {
       const ang = state.clock.elapsedTime * 0.18;
-      const dist = trackConfig.id === 'japan' ? 6.5 : 4.8;
-      desiredPos.set(h.x + Math.cos(ang) * dist, h.y + 2.8, h.z + Math.sin(ang) * dist);
+      desiredPos.set(h.x + Math.cos(ang) * 6.5, h.y + 2.8, h.z + Math.sin(ang) * 6.5);
       desiredLook.set(h.x + fx * 1.4, h.y + 0.35, h.z + fz * 1.4);
     } else if (cameraMode === 'hood') {
       desiredPos.set(h.x + fx * 0.14, h.y + 0.44, h.z + fz * 0.14);
@@ -730,12 +557,10 @@ function CameraRig({ envRef, cameraMode, trackConfig }) {
     } else if (cameraMode === 'drone') {
       const t = state.clock.elapsedTime * 0.10;
       const [cx, , cz] = camCfg.overviewTarget;
-      const radius = trackConfig.id === 'japan' ? 28 : 16;
-      const height = trackConfig.id === 'japan' ? 22 : 16.5;
       desiredPos.set(
-        h.x * 0.55 + cx * 0.45 + Math.sin(t) * radius,
-        height,
-        h.z * 0.55 + cz * 0.45 + Math.cos(t) * radius
+        h.x * 0.55 + cx * 0.45 + Math.sin(t) * 28,
+        22,
+        h.z * 0.55 + cz * 0.45 + Math.cos(t) * 28
       );
       desiredLook.set(h.x * 0.6 + cx * 0.4, 1.0, h.z * 0.6 + cz * 0.4);
     }
@@ -766,7 +591,6 @@ function CameraRig({ envRef, cameraMode, trackConfig }) {
 
 function RaceWorld({
   envRef,
-  trackId,
   heroSlot,
   heroCarModel,
   botCarModel,
@@ -778,13 +602,12 @@ function RaceWorld({
   isPaused,
   onFrameTick,
 }) {
-  const trackConfig = useMemo(() => getTrackConfig(trackId), [trackId]);
-  const trackGltf = useGLTF(trackConfig.glbUrl);
+  const trackGltf = useGLTF(TRACK_CONFIG.glbUrl);
   const raceCarGltf = useGLTF('/assets/race_car_01.glb');
   const subaruGltf = useGLTF('/assets/subaru_wrx_sti.glb');
   const dirLightRef = useRef();
 
-  const { trackGroup, heroTemplates, botTemplates, legacyTemplates } = useMemo(() => {
+  const { trackGroup, heroTemplates, botTemplates } = useMemo(() => {
     const cloned = trackGltf.scene.clone(true);
     cloned.traverse((obj) => {
       if (!obj.isMesh) return;
@@ -800,14 +623,7 @@ function RaceWorld({
       obj.receiveShadow = !isSky;
     });
 
-    const legTmpls = {};
-    if (trackConfig.id === 'stunt' && trackConfig.startingSlots) {
-      for (const s of trackConfig.startingSlots) {
-        legTmpls[s.slot] = extractLegacyVehicleTemplate(cloned, s.carName, s.wheelName);
-      }
-    }
-
-    const scale = trackConfig.vehicleScale ?? 0.215;
+    const scale = TRACK_CONFIG.vehicleScale ?? 0.215;
     // Solid Main AI template(s)
     const heroes = {
       race_car_01: extractRaceCar01Template(raceCarGltf.scene, scale, null),
@@ -819,8 +635,8 @@ function RaceWorld({
       race_car_01: extractRaceCar01Template(raceCarGltf.scene, scale, botOpacity),
     };
 
-    return { trackGroup: cloned, heroTemplates: heroes, botTemplates: bots, legacyTemplates: legTmpls };
-  }, [trackGltf, raceCarGltf, subaruGltf, trackConfig]);
+    return { trackGroup: cloned, heroTemplates: heroes, botTemplates: bots };
+  }, [trackGltf, raceCarGltf, subaruGltf]);
 
   // Live update bot opacity without rebuilding geometry buffers
   useEffect(() => {
@@ -840,16 +656,13 @@ function RaceWorld({
 
   useEffect(() => {
     if (dirLightRef.current) {
-      const [tx, ty, tz] = trackConfig.camera.overviewTarget;
+      const [tx, ty, tz] = TRACK_CONFIG.camera.overviewTarget;
       dirLightRef.current.target.position.set(tx, ty, tz);
       dirLightRef.current.target.updateMatrixWorld();
     }
-  }, [trackConfig]);
+  }, []);
 
   const accumRef = useRef(0);
-  useEffect(() => {
-    accumRef.current = 0;
-  }, [trackConfig.id]);
 
   useFrame((_, delta) => {
     const env = envRef.current;
@@ -873,47 +686,40 @@ function RaceWorld({
   const activeHeroModel = heroCarModel || DEFAULT_CAR_MODEL;
   const activeBotModel = botCarModel || DEFAULT_BOT_MODEL;
 
-  const heroTemplate =
-    activeHeroModel === 'f1_legacy' && legacyTemplates[activeHeroSlot]
-      ? legacyTemplates[activeHeroSlot]
-      : heroTemplates[activeHeroModel] || heroTemplates.race_car_01;
+  const heroTemplate = heroTemplates[activeHeroModel] || heroTemplates.race_car_01;
 
-  const slots = envRef.current?.track?.startingSlots || trackConfig.startingSlots || [];
+  const slots = envRef.current?.track?.startingSlots || TRACK_CONFIG.startingSlots || [];
   const rivalSlots = useMemo(() => {
     return slots
       .filter((s) => s.slot !== activeHeroSlot)
-      .map((s, idx) => {
-        const tmpl =
-          activeBotModel === 'f1_legacy' && legacyTemplates[s.slot]
-            ? legacyTemplates[s.slot]
-            : botTemplates[activeBotModel] || botTemplates.subaru_wrx_sti;
-        return { idx, slot: s.slot, template: tmpl };
-      });
-  }, [slots, activeHeroSlot, activeBotModel, botTemplates, legacyTemplates]);
+      .map((s, idx) => ({
+        idx,
+        slot: s.slot,
+        template: botTemplates[activeBotModel] || botTemplates.subaru_wrx_sti,
+      }));
+  }, [slots, activeHeroSlot, activeBotModel, botTemplates]);
 
   const ghostSlots = useMemo(() => [0, 1, 2, 3], []);
-  const isJapan = trackConfig.id === 'japan';
-  const ringRadius = isJapan ? [0.28, 0.36] : [0.40, 0.50];
 
   return (
     <>
       <color attach="background" args={['#0b1322']} />
-      <fog attach="fog" args={['#0b1322', isJapan ? 78 : 36, isJapan ? 210 : 92]} />
-      <ambientLight intensity={isJapan ? 0.90 : 0.76} />
+      <fog attach="fog" args={['#0b1322', 78, 210]} />
+      <ambientLight intensity={0.90} />
       <hemisphereLight args={['#bae6fd', '#1e293b', 0.78]} />
       <directionalLight
         ref={dirLightRef}
-        position={isJapan ? [82, 54, -22] : [18, 28, 16]}
+        position={[82, 54, -22]}
         intensity={1.55}
         castShadow
         shadow-mapSize-width={2048}
         shadow-mapSize-height={2048}
-        shadow-camera-left={isJapan ? -58 : -26}
-        shadow-camera-right={isJapan ? 58 : 26}
-        shadow-camera-top={isJapan ? 42 : 26}
-        shadow-camera-bottom={isJapan ? -42 : -26}
+        shadow-camera-left={-58}
+        shadow-camera-right={58}
+        shadow-camera-top={42}
+        shadow-camera-bottom={-42}
         shadow-camera-near={2}
-        shadow-camera-far={isJapan ? 170 : 75}
+        shadow-camera-far={170}
       />
 
       <primitive object={trackGroup} />
@@ -922,22 +728,22 @@ function RaceWorld({
         template={heroTemplate}
         carRefGetter={() => envRef.current?.hero}
         isHero={true}
-        ringRadius={ringRadius}
+        ringRadius={[0.28, 0.36]}
       />
 
       {rivalSlots.map((r) => (
         <VehicleRig
-          key={`rival_${r.slot}_${trackConfig.id}_${activeBotModel}`}
+          key={`rival_${r.slot}_${activeBotModel}`}
           template={r.template}
           carRefGetter={() => envRef.current?.rivals?.[r.idx]}
-          isTranslucentBot={activeBotModel !== 'f1_legacy'}
+          isTranslucentBot={true}
         />
       ))}
 
       {showGhosts &&
         ghostSlots.map((gIdx) => (
           <VehicleRig
-            key={`ghost_${gIdx}_${trackConfig.id}`}
+            key={`ghost_${gIdx}`}
             template={heroTemplate}
             carRefGetter={() => envRef.current?.ghosts?.[gIdx]}
             isGhost={true}
@@ -945,15 +751,13 @@ function RaceWorld({
         ))}
 
       <LidarVisualizer envRef={envRef} visible={showRays} />
-      <JumpArcTrail envRef={envRef} />
-      <CameraRig envRef={envRef} cameraMode={cameraMode} trackConfig={trackConfig} />
+      <CameraRig envRef={envRef} cameraMode={cameraMode} />
     </>
   );
 }
 
 export function TrackCanvas({
   envRef,
-  trackId = DEFAULT_TRACK_ID,
   heroSlot,
   heroCarModel = DEFAULT_CAR_MODEL,
   botCarModel = DEFAULT_BOT_MODEL,
@@ -965,18 +769,16 @@ export function TrackCanvas({
   isPaused,
   onFrameTick,
 }) {
-  const cfg = getTrackConfig(trackId);
   return (
     <Canvas
       shadows
       dpr={[1, 2]}
-      camera={{ position: cfg.camera.overviewPos, fov: 48, near: 0.1, far: 360 }}
+      camera={{ position: TRACK_CONFIG.camera.overviewPos, fov: 48, near: 0.1, far: 360 }}
       gl={{ antialias: true, powerPreference: 'high-performance' }}
     >
       <React.Suspense fallback={null}>
         <RaceWorld
           envRef={envRef}
-          trackId={trackId}
           heroSlot={heroSlot}
           heroCarModel={heroCarModel}
           botCarModel={botCarModel}
