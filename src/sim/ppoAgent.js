@@ -5,7 +5,7 @@ export const ACTION_DIM = 2;
 
 /**
  * Pure JavaScript Proximal Policy Optimization (PPO-Clip) Actor-Critic Neural Network.
- * Uses Tanh MLPs (17 -> 64 -> 64 -> 2 / 1) trained via GAE + Adam.
+ * Uses Tanh MLPs (19 -> 48 -> 48 -> 2 / 1) trained via GAE + Adam.
  */
 export class PPOAgent {
   constructor(seed = Date.now() & 0xfffffff) {

@@ -21,8 +21,9 @@ def default_state():
         "checkpoints": {},
         "latest_agent": None,
         "config": {
-            "trackId": "japan",
-            "heroCarModel": "sport",
+            "heroCarModel": "race_car_01",
+            "botCarModel": "subaru_wrx_sti",
+            "botOpacity": 0.30,
             "heroSlot": 4,
             "rivalDifficulty": "pro",
             "numGhostLearners": 4,
@@ -54,10 +55,10 @@ def save_state(state):
 def serve_assets(filename):
     # Serve 3D GLB assets from ./assets and built JS/CSS bundles from ./dist/assets
     if (ASSETS_DIR / filename).is_file():
-        return send_from_directory(ASSETS_DIR, filename)
+        return send_from_directory(ASSETS_DIR, filename, max_age=86400)
     dist_assets = DIST_DIR / "assets"
     if (dist_assets / filename).is_file():
-        return send_from_directory(dist_assets, filename)
+        return send_from_directory(dist_assets, filename, max_age=86400)
     return jsonify({"error": f"Asset '{filename}' not found"}), 404
 
 
@@ -66,7 +67,7 @@ def api_health():
     return jsonify({
         "status": "ok",
         "distReady": (DIST_DIR / "index.html").is_file(),
-        "tracks": ["japan", "stunt"],
+        "track": "japan",
     })
 
 
@@ -133,9 +134,10 @@ def serve_spa(path):
             return send_from_directory(DIST_DIR, path)
         index_file = DIST_DIR / "index.html"
         if index_file.exists():
-            return send_from_directory(DIST_DIR, "index.html")
+            return send_from_directory(DIST_DIR, "index.html", max_age=0)
     return jsonify({
         "service": "APEX-RL Flask Backend",
+        "distDirExists": DIST_DIR.exists(),
         "frontend_dev": "http://127.0.0.1:5173",
         "endpoints": [
             "/api/health",
@@ -143,8 +145,8 @@ def serve_spa(path):
             "/api/episode",
             "/api/reset",
             "/assets/kartrider_wkc_r07_japan.glb",
-            "/assets/generic_passenger_car_pack.glb",
-            "/assets/low_poly_race_track.glb",
+            "/assets/race_car_01.glb",
+            "/assets/subaru_wrx_sti.glb",
         ],
     })
 

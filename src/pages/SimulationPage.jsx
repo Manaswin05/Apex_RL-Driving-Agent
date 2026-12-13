@@ -17,30 +17,24 @@ import {
 import { PPOAgent } from '../sim/ppoAgent.js';
 import { RaceEnvironment } from '../sim/raceEnv.js';
 import {
-  CAR_PACK_MODELS,
+  CAR_MODELS,
+  DEFAULT_BOT_MODEL,
   DEFAULT_CAR_MODEL,
-  DEFAULT_TRACK_ID,
   RaceTrack,
 } from '../sim/trackGeometry.js';
 import { TrackCanvas } from '../scene/TrackScene.jsx';
 import { trainingStore } from '../store/trainingStore.js';
 
-function getTrainingStage(episodes, agentUpdates, hasJump) {
+function getTrainingStage(episodes, agentUpdates) {
   if (episodes.length === 0 || agentUpdates < 2) {
     return { label: 'Stage 0 · Clueless Random', color: '#94a3b8' };
   }
   const wins = episodes.filter((e) => e.outcome === 'WIN_1ST').length;
-  const jumps = episodes.filter((e) => e.jumpCleared).length;
   const finishes = episodes.filter((e) => e.outcome === 'WIN_1ST' || e.outcome === 'NOT_FIRST').length;
   const bestProg = Math.max(...episodes.map((e) => e.lapProgress));
   if (wins >= 1) return { label: 'Stage 4 · Race Champion', color: '#10b981' };
-  if (hasJump) {
-    if (jumps >= 1) return { label: 'Stage 3 · Jump Certified', color: '#22d3ee' };
-    if (bestProg >= 0.48) return { label: 'Stage 2 · Ramp Hunter', color: '#a855f7' };
-  } else {
-    if (finishes >= 1) return { label: 'Stage 3 · Full-Lap Finisher', color: '#22d3ee' };
-    if (bestProg >= 0.40) return { label: 'Stage 2 · Apex Racer', color: '#a855f7' };
-  }
+  if (finishes >= 1) return { label: 'Stage 3 · Full-Lap Finisher', color: '#22d3ee' };
+  if (bestProg >= 0.40) return { label: 'Stage 2 · Apex Racer', color: '#a855f7' };
   return { label: 'Stage 1 · Corner Learning', color: '#f59e0b' };
 }
 
@@ -201,13 +195,6 @@ function MinimapWidget({ track, hero, rivals, crashes }) {
     return pts.map((p, i) => `${i === 0 ? 'M' : 'L'} ${p.x.toFixed(2)} ${p.z.toFixed(2)}`).join(' ') + ' Z';
   }, [track]);
 
-  const jumpPath = useMemo(() => {
-    if (!track.hasJump) return '';
-    const pts = track.samples.filter((s) => s.isJumpGap || s.isTakeoffRamp);
-    if (pts.length < 2) return '';
-    return pts.map((p, i) => `${i === 0 ? 'M' : 'L'} ${p.x.toFixed(2)} ${p.z.toFixed(2)}`).join(' ');
-  }, [track]);
-
   const vb = track.config.viewBox;
   const sc = vb.width / 41;
   const s0 = track.samples[0];
@@ -217,14 +204,11 @@ function MinimapWidget({ track, hero, rivals, crashes }) {
     <div className="glass-panel">
       <div className="panel-header">
         <span>Circuit Radar</span>
-        <span style={{ color: track.hasJump ? '#a855f7' : '#22d3ee', fontSize: '0.66rem' }}>
-          {track.hasJump ? '● Jump Ramp' : '● Full-Grip GP'}
-        </span>
+        <span style={{ color: '#22d3ee', fontSize: '0.66rem' }}>● WKC Japan</span>
       </div>
       <svg viewBox={`${vb.minX} ${vb.minZ} ${vb.width} ${vb.height}`} style={{ width: '100%', height: 148, display: 'block' }}>
         <path d={pathData} fill="none" stroke="rgba(148,163,184,0.28)" strokeWidth={2.4 * sc} strokeLinejoin="round" />
         <path d={pathData} fill="none" stroke="rgba(226,232,240,0.65)" strokeWidth={0.6 * sc} strokeLinejoin="round" />
-        {jumpPath && <path d={jumpPath} fill="none" stroke="#a855f7" strokeWidth={1.4 * sc} strokeDasharray={`${1.1 * sc} ${0.8 * sc}`} />}
         {s0 && (
           <line
             x1={s0.x - s0.nx * flW}
@@ -235,6 +219,7 @@ function MinimapWidget({ track, hero, rivals, crashes }) {
             strokeWidth={0.95 * sc}
           />
         )}
+        <line x1="76.44" y1="-71.29" x2="87.95" y2="-52.82" stroke="#f59e0b" strokeWidth={0.65 * sc} strokeDasharray={`${1.2 * sc} ${0.7 * sc}`} />
         {crashes.slice(-25).map((c, idx) => (
           <circle key={`cr_${idx}`} cx={c.x} cy={c.z} r={0.55 * sc} fill="rgba(239,68,68,0.55)" />
         ))}
@@ -248,9 +233,10 @@ function MinimapWidget({ track, hero, rivals, crashes }) {
 }
 
 export function SimulationPage() {
-  const [trackId, setTrackId] = useState(() => trainingStore.config.trackId || DEFAULT_TRACK_ID);
   const [heroCarModel, setHeroCarModel] = useState(() => trainingStore.config.heroCarModel || DEFAULT_CAR_MODEL);
-  const track = useMemo(() => new RaceTrack(trackId), [trackId]);
+  const [botCarModel, setBotCarModel] = useState(() => trainingStore.config.botCarModel || DEFAULT_BOT_MODEL);
+  const [botOpacity, setBotOpacity] = useState(() => trainingStore.config.botOpacity ?? 0.30);
+  const track = useMemo(() => new RaceTrack(), []);
   const agentRef = useRef(new PPOAgent(2026));
   const envRef = useRef(null);
 
@@ -290,6 +276,7 @@ export function SimulationPage() {
       {
         heroSlot,
         heroCarModel,
+        botCarModel,
         rivalDifficulty,
         numGhostLearners: 4,
         evalDeterministic: false,
@@ -304,11 +291,10 @@ export function SimulationPage() {
       setCheckpoints({ ...trainingStore.checkpoints });
     });
     trainingStore.hydrateFromServer(true).then((data) => {
-      const hasSameTrack = data?.config?.trackId === envRef.current?.track?.id;
-      const trackEps = (data?.episodes || []).filter((e) => (e.trackId || 'stunt') === envRef.current?.track?.id);
-      if (data?.latest_agent && hasSameTrack && trackEps.length > 0 && envRef.current) {
+      const eps = data?.episodes || [];
+      if (data?.latest_agent && eps.length > 0 && envRef.current) {
         agentRef.current.deserialize(data.latest_agent);
-        envRef.current.episodeNumber = trackEps.length + 1;
+        envRef.current.episodeNumber = eps.length + 1;
         envRef.current.resetEpisode();
       }
     });
@@ -321,59 +307,31 @@ export function SimulationPage() {
     return () => clearTimeout(t);
   }, [outcomeBanner]);
 
-  const handleTrackChange = useCallback(
-    (newTrackId) => {
-      const nextTrack = new RaceTrack(newTrackId);
-      const nextCar = newTrackId !== 'stunt' && heroCarModel === 'f1_legacy' ? DEFAULT_CAR_MODEL : heroCarModel;
-      setTrackId(newTrackId);
-      if (nextCar !== heroCarModel) setHeroCarModel(nextCar);
-      const nextEnv = new RaceEnvironment(
-        nextTrack,
-        agentRef.current,
-        {
-          heroSlot,
-          heroCarModel: nextCar,
-          rivalDifficulty,
-          numGhostLearners: showGhosts ? 4 : 0,
-          evalDeterministic: evalMode,
-        },
-        onEpisodeCompleted
-      );
-      nextEnv.episodeNumber = episodes.length + 1;
-      envRef.current = nextEnv;
-      trainingStore.config = {
-        ...trainingStore.config,
-        trackId: newTrackId,
-        heroCarModel: nextCar,
-      };
-      setSnap(nextEnv.getSnapshot());
-      setOutcomeBanner({ text: `LOADED CIRCUIT: ${nextTrack.name.toUpperCase()}`, tone: 'good', key: Date.now() });
-    },
-    [heroSlot, heroCarModel, rivalDifficulty, showGhosts, evalMode, episodes.length, onEpisodeCompleted]
-  );
-
   useEffect(() => {
     const env = envRef.current;
     if (!env) return;
     const needsReset =
       env.config.heroSlot !== heroSlot ||
       env.config.heroCarModel !== heroCarModel ||
+      env.config.botCarModel !== botCarModel ||
       env.config.rivalDifficulty !== rivalDifficulty ||
       env.config.numGhostLearners !== (showGhosts ? 4 : 0);
     env.config.heroSlot = heroSlot;
     env.config.heroCarModel = heroCarModel;
+    env.config.botCarModel = botCarModel;
     env.config.rivalDifficulty = rivalDifficulty;
     env.config.numGhostLearners = showGhosts ? 4 : 0;
     env.config.evalDeterministic = evalMode;
     trainingStore.config = {
-      trackId,
       heroCarModel,
+      botCarModel,
+      botOpacity,
       heroSlot,
       rivalDifficulty,
       numGhostLearners: env.config.numGhostLearners,
     };
     if (needsReset) env.resetEpisode();
-  }, [trackId, heroCarModel, heroSlot, rivalDifficulty, showGhosts, evalMode]);
+  }, [heroCarModel, botCarModel, botOpacity, heroSlot, rivalDifficulty, showGhosts, evalMode]);
 
   const lastHudSyncRef = useRef(0);
   const handleFrameTick = useCallback(() => {
@@ -461,18 +419,13 @@ export function SimulationPage() {
     return [hero, ...rivals].sort((a, b) => a.rank - b.rank);
   }, [hero, rivals]);
 
-  const trackEpisodes = useMemo(
-    () => episodes.filter((e) => (e.trackId || 'stunt') === trackId),
-    [episodes, trackId]
-  );
-
   const crashMarkers = useMemo(
-    () => trackEpisodes.filter((e) => e.crashX !== undefined).map((e) => ({ x: e.crashX, z: e.crashZ })),
-    [trackEpisodes]
+    () => episodes.filter((e) => e.crashX !== undefined).map((e) => ({ x: e.crashX, z: e.crashZ })),
+    [episodes]
   );
 
-  const stage = getTrainingStage(trackEpisodes, agentRef.current.updateCount, track.hasJump);
-  const winsCount = trackEpisodes.filter((e) => e.outcome === 'WIN_1ST').length;
+  const stage = getTrainingStage(episodes, agentRef.current.updateCount);
+  const winsCount = episodes.filter((e) => e.outcome === 'WIN_1ST').length;
   const speedKmh = hero ? Math.round(Math.abs(hero.forwardSpeed) * 16.5) : 0;
 
   const activeBanner = outcomeBanner || snap?.lastEventBanner;
@@ -489,9 +442,10 @@ export function SimulationPage() {
       <div className="canvas-layer">
         <TrackCanvas
           envRef={envRef}
-          trackId={trackId}
           heroSlot={heroSlot}
           heroCarModel={heroCarModel}
+          botCarModel={botCarModel}
+          botOpacity={botOpacity}
           cameraMode={cameraMode}
           showRays={showRays}
           showGhosts={showGhosts}
@@ -541,7 +495,7 @@ export function SimulationPage() {
           <div className="metric-chip">
             <span className="lbl">Position</span>
             <span className="val" style={{ color: hero?.rank === 1 ? '#10b981' : '#22d3ee' }}>
-              P{hero?.rank ?? heroSlot} / 6
+              P{hero?.rank ?? heroSlot} / {standings.length || track.startingSlots.length}
             </span>
           </div>
           <div className="metric-chip">
@@ -661,23 +615,38 @@ export function SimulationPage() {
 
           <div className="control-grid">
             <div>
-              <label className="field-lbl">Track Circuit</label>
-              <select className="dark-select" value={trackId} onChange={(e) => handleTrackChange(e.target.value)}>
-                <option value="japan">WKC Japan Circuit (New)</option>
-                <option value="stunt">Stunt Jump Track (Legacy)</option>
-              </select>
-            </div>
-            <div>
-              <label className="field-lbl">Hero Car Model</label>
+              <label className="field-lbl">Main AI Car</label>
               <select className="dark-select" value={heroCarModel} onChange={(e) => setHeroCarModel(e.target.value)}>
-                {CAR_PACK_MODELS.map((m) => (
+                {CAR_MODELS.map((m) => (
                   <option key={m.id} value={m.id}>
                     {m.name}
                   </option>
                 ))}
-                {trackId === 'stunt' && <option value="f1_legacy">Legacy Low-Poly F1</option>}
               </select>
             </div>
+            <div>
+              <label className="field-lbl">Bot Cars (Translucent)</label>
+              <select className="dark-select" value={botCarModel} onChange={(e) => setBotCarModel(e.target.value)}>
+                <option value="subaru_wrx_sti">Subaru WRX STI</option>
+                <option value="race_car_01">Race Car 01 (Ghost)</option>
+              </select>
+            </div>
+          </div>
+
+          <div style={{ marginTop: 8 }}>
+            <label className="field-lbl" style={{ display: 'flex', justifyContent: 'space-between' }}>
+              <span>Bot Car Opacity</span>
+              <span style={{ color: '#22d3ee', fontFamily: 'var(--font-mono)' }}>{Math.round(botOpacity * 100)}%</span>
+            </label>
+            <input
+              type="range"
+              min="0.15"
+              max="0.85"
+              step="0.05"
+              value={botOpacity}
+              onChange={(e) => setBotOpacity(Number(e.target.value))}
+              style={{ width: '100%', accentColor: '#22d3ee', marginTop: 4 }}
+            />
           </div>
 
           <div className="control-grid">
@@ -710,6 +679,7 @@ export function SimulationPage() {
             <div className="btn-row">
               {[
                 ['chase', 'Chase'],
+                ['tv', 'TV Cam'],
                 ['hood', 'Hood'],
                 ['drone', 'Drone'],
                 ['orbit', 'Orbit'],
@@ -745,7 +715,7 @@ export function SimulationPage() {
           <div className="btn-row">
             {[
               ['ep1_clueless', 'Ep 1 Clueless'],
-              [track.hasJump ? 'first_jump' : 'first_lap', track.hasJump ? '1st Jump' : '1st Full Lap'],
+              ['first_lap', '1st Full Lap'],
               ['first_win', '1st Win'],
               ['best_policy', 'Best Policy'],
             ].map(([k, lbl]) => (
@@ -771,25 +741,26 @@ export function SimulationPage() {
               {(snap?.simTime ?? 0).toFixed(1)}s
             </span>
           </div>
-          <div className="standings-list">
+          <div className="standings-list" style={{ maxHeight: 220, overflowY: 'auto' }}>
             {standings.map((car) => {
               const isHero = car.id === 'hero';
               const pct = Math.max(0, Math.min(100, Math.round(car.lapProgress * 100)));
+              const modelLabel = car.carModelId === 'race_car_01' ? 'RaceCar 01' : 'Subaru Bot';
               return (
                 <div key={car.id} className={`standing-row ${isHero ? 'hero-row' : ''}`}>
-                  <span style={{ width: 22, fontWeight: 700, color: car.rank === 1 ? '#10b981' : '#94a3b8' }}>
+                  <span style={{ width: 26, fontWeight: 700, color: car.rank === 1 ? '#10b981' : '#94a3b8' }}>
                     P{car.rank}
                   </span>
                   <span style={{ flex: 1, fontWeight: isHero ? 700 : 500, color: isHero ? '#22d3ee' : '#e2e8f0' }}>
-                    {isHero ? 'NN HERO' : `RIVAL #${car.slot}`}
+                    {isHero ? `MAIN AI (${modelLabel})` : `${modelLabel} · #${car.slot}`}
                   </span>
                   <span
                     style={{
                       fontSize: '0.68rem',
-                      color: !car.grounded ? '#a855f7' : car.crashed ? '#ef4444' : '#94a3b8',
+                      color: car.crashed ? '#ef4444' : car.offTrack ? '#f59e0b' : '#94a3b8',
                     }}
                   >
-                    {car.crashed ? 'CRASH' : !car.grounded ? 'AIR' : `${pct}%`}
+                    {car.crashed ? 'CRASH' : car.offTrack ? 'OFF' : `${pct}%`}
                   </span>
                 </div>
               );
@@ -830,8 +801,8 @@ export function SimulationPage() {
           </div>
           <div style={{ display: 'flex', justifyContent: 'space-between' }}>
             <span style={{ color: 'var(--text-muted)' }}>STATE</span>
-            <span style={{ color: hero?.grounded ? '#22d3ee' : '#a855f7', fontWeight: 700 }}>
-              {hero?.grounded ? (hero?.onTakeoffRamp ? 'RAMP UP' : 'GROUNDED') : 'AIRBORNE!'}
+            <span style={{ color: hero?.crashed ? '#ef4444' : hero?.offTrack ? '#f59e0b' : '#22d3ee', fontWeight: 700 }}>
+              {hero?.crashed ? 'CRASHED' : hero?.offTrack ? 'OFF TRACK' : 'ON TRACK'}
             </span>
           </div>
         </div>

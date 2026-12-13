@@ -1,9 +1,9 @@
-import { TRACK_CONFIGS } from './trackGeometry.js';
+import { TRACK_CONFIG } from './trackGeometry.js';
 
-export const DEFAULT_PHYSICS_CONFIG = TRACK_CONFIGS.japan.physicsConfig;
+export const DEFAULT_PHYSICS_CONFIG = TRACK_CONFIG.physicsConfig;
 
-export function createInitialVehicleState(id, slot, x, y, z, yaw, track, carModelId = 'sport') {
-  const proj = track.projectXZ(x, z, undefined, true, y);
+export function createInitialVehicleState(id, slot, x, y, z, yaw, track, carModelId = 'race_car_01') {
+  const proj = track.projectXZ(x, z, undefined, y);
   return {
     id,
     slot,
@@ -18,28 +18,22 @@ export function createInitialVehicleState(id, slot, x, y, z, yaw, track, carMode
     pitch: 0,
     roll: 0,
     yawRate: 0,
-    pitchRate: 0,
-    rollRate: 0,
     steerAngle: 0,
     wheelSpin: 0,
     grounded: true,
-    airborneTime: 0,
-    airbornePeakY: y,
-    onTakeoffRamp: false,
-    onLandingRamp: false,
-    launchedJump: false,
-    landedJump: false,
     forwardSpeed: 0,
     lateralSpeed: 0,
     slipIntensity: 0,
     suspensionCompression: 0,
+    throttleInput: 0,
+    brakeInput: 0,
     lastImpactImpulse: 0,
+    damage: 0,
     crashed: false,
     offTrack: false,
     trackS: proj.s ?? proj.sample.s,
     totalProgress: 0,
     lapProgress: 0,
-    lapCount: 0,
     finished: false,
     finishTime: null,
     rank: slot,
@@ -49,11 +43,12 @@ export function createInitialVehicleState(id, slot, x, y, z, yaw, track, carMode
 }
 
 export function stepVehiclePhysics(car, input, track, dt, cfg = track.physicsConfig || DEFAULT_PHYSICS_CONFIG) {
-  const maxStepUp = cfg.maxStepUp ?? 0.35;
-  const carRadius = cfg.carRadius ?? 0.25;
-  const wheelRadius = cfg.wheelRadius ?? 0.08;
+  const maxStepUp = cfg.maxStepUp ?? 0.22;
+  const carRadius = cfg.carRadius ?? 0.22;
+  const wheelRadius = cfg.wheelRadius ?? 0.074;
   const offTrackMargin = cfg.offTrackMargin ?? 0.25;
-  const crashImpactSpeed = cfg.crashImpactSpeed ?? 1.6;
+  const crashImpactSpeed = cfg.crashImpactSpeed ?? 0.58;
+  const damageThreshold = cfg.damageThreshold ?? 0.75;
 
   if (car.crashed || car.finished) {
     car.vx *= Math.max(0, 1 - 4.5 * dt);
@@ -80,6 +75,8 @@ export function stepVehiclePhysics(car, input, track, dt, cfg = track.physicsCon
 
   const throttle = clamp(input.throttle, 0, 1);
   const brake = clamp(input.brake, 0, 1);
+  car.throttleInput = throttle;
+  car.brakeInput = brake;
 
   const fx = -Math.sin(car.yaw);
   const fz = -Math.cos(car.yaw);
@@ -111,60 +108,26 @@ export function stepVehiclePhysics(car, input, track, dt, cfg = track.physicsCon
     ? Math.max(centerHit.y, 0.25 * (flHit.y + frHit.y + rlHit.y + rrHit.y))
     : -10;
 
-  if (track.hasJump) {
-    car.onTakeoffRamp =
-      centerHit.surfaceType === 'ramp' && car.x > 1.8 && car.x < 11.2 && car.z > 4.6 && car.z < 8.2;
-    car.onLandingRamp =
-      centerHit.surfaceType === 'ramp' && car.x < -6.6 && car.x > -9.5 && car.z > 4.6 && car.z < 8.2;
-  } else {
-    car.onTakeoffRamp = false;
-    car.onLandingRamp = false;
-  }
-
   const wasGrounded = car.grounded;
   car.grounded = centerHit.hit && car.y <= groundY + 0.14 && car.vy <= 2.5 + Math.max(0, vFwd) * 0.9;
 
-  if (wasGrounded && !car.grounded) {
-    car.airborneTime = 0;
-    car.airbornePeakY = car.y;
-    if (track.hasJump && car.x <= 3.5 && car.x >= 1.4 && car.z >= 4.4 && car.z <= 8.4) {
-      car.launchedJump = true;
-    }
-  }
-
-  let longAccel = 0;
-  let latAccel = 0;
-  let yawAccel = 0;
-
   if (car.grounded) {
     const pen = groundY - car.y;
+    car.y = groundY;
     if (pen > 0) {
-      car.y = groundY;
       car.suspensionCompression = clamp(car.suspensionCompression + pen * 4.5, 0, 1);
-    } else {
-      car.y = groundY;
     }
 
     const wheelPitch = Math.atan2(frontY - rearY, cfg.wheelbase);
     const normalPitch = Math.asin(clamp(-(centerHit.nx * fx + centerHit.nz * fz), -0.82, 0.82));
     const frontOverhang = flHit.y < centerHit.y - 0.25 || frHit.y < centerHit.y - 0.25;
-    const targetPitch = frontOverhang || centerHit.surfaceType === 'ramp' ? normalPitch : wheelPitch;
+    const targetPitch = frontOverhang ? normalPitch : wheelPitch;
     const targetRoll =
       Math.abs(leftY - rightY) < 0.35 ? Math.atan2(leftY - rightY, cfg.halfTrack * 2) : 0;
 
-    if (!wasGrounded && car.airborneTime > 0.15) {
-      const impactVy = Math.abs(car.vy);
-      car.suspensionCompression = clamp(impactVy / 8.0, 0.15, 1.0);
-      if (track.hasJump && car.launchedJump && !car.landedJump) {
-        if (car.x <= -6.6 && car.x >= -15.6 && car.z >= 4.2 && car.z <= 8.6 && centerHit.surfaceType !== 'earth') {
-          car.landedJump = true;
-        } else if (car.x > -6.6 && car.x < 2.2) {
-          car.crashed = true;
-          car.lastImpactImpulse = 10;
-        }
-      }
+    if (!wasGrounded) {
+      car.suspensionCompression = clamp(Math.abs(car.vy) / 8.0, 0.15, 1.0);
     }
-    car.airborneTime = 0;
     car.vy = vFwd * Math.sin(targetPitch);
 
     const baseWeight = cfg.mass * cfg.gravity;
@@ -199,7 +162,6 @@ export function stepVehiclePhysics(car, input, track, dt, cfg = track.physicsCon
 
     const vfCarRight = vLat - car.yawRate * lf;
     const vrCarRight = vLat + car.yawRate * lr;
-
     const vfWheelRight = vfCarRight * cosD + vFwd * sinD;
     const vfWheelFwd = -vfCarRight * sinD + vFwd * cosD;
 
@@ -219,8 +181,7 @@ export function stepVehiclePhysics(car, input, track, dt, cfg = track.physicsCon
 
     const fxCapRear = Math.max(200, maxLatR);
     const clampedDrive = clamp(driveForce, -fxCapRear, fxCapRear);
-    const latRemainFactor = Math.sqrt(Math.max(0.18, 1 - Math.pow(clampedDrive / fxCapRear, 2)));
-    fwRear *= latRemainFactor;
+    fwRear *= Math.sqrt(Math.max(0.18, 1 - Math.pow(clampedDrive / fxCapRear, 2)));
 
     const fyFrontRight = fwFront * cosD;
     const fxFrontSteeringDrag = fwFront * sinD;
@@ -230,9 +191,9 @@ export function stepVehiclePhysics(car, input, track, dt, cfg = track.physicsCon
     const yawTorque = -lf * fyFrontRight + lr * fwRear;
     const inertiaYaw = cfg.mass * 0.24;
 
-    longAccel = totalFx / cfg.mass;
-    latAccel = totalFy / cfg.mass;
-    yawAccel = yawTorque / inertiaYaw;
+    let longAccel = totalFx / cfg.mass;
+    let latAccel = totalFy / cfg.mass;
+    let yawAccel = yawTorque / inertiaYaw;
 
     if (Math.abs(vFwd) < 0.8) {
       latAccel -= vLat * 8.5;
@@ -260,7 +221,6 @@ export function stepVehiclePhysics(car, input, track, dt, cfg = track.physicsCon
     car.pitch += (targetPitch + dynPitch - car.pitch) * Math.min(1, 14 * dt);
     car.roll += (targetRoll + dynRoll - car.roll) * Math.min(1, 14 * dt);
   } else {
-    car.airborneTime += dt;
     car.slipIntensity = 0;
     car.vy -= cfg.gravity * dt;
     car.vx *= Math.max(0, 1 - 0.03 * dt);
@@ -273,23 +233,13 @@ export function stepVehiclePhysics(car, input, track, dt, cfg = track.physicsCon
     car.pitch += (flightPitch - car.pitch) * Math.min(1, 4.5 * dt);
     car.roll *= Math.max(0, 1 - 3.0 * dt);
     car.y += car.vy * dt;
-    if (car.y > car.airbornePeakY) car.airbornePeakY = car.y;
 
     const postHit = track.sampleGround(car.x, car.y + 0.08, car.z, maxStepUp);
     if (postHit.hit && car.y <= postHit.y) {
-      const impactVy = Math.abs(car.vy);
       car.y = postHit.y;
       car.vy = 0;
       car.grounded = true;
-      car.suspensionCompression = clamp(impactVy / 7.5, 0.2, 1.0);
-      if (track.hasJump && car.launchedJump && !car.landedJump) {
-        if (car.x <= -6.6 && car.x >= -15.6 && car.z >= 4.2 && car.z <= 8.6 && postHit.surfaceType !== 'earth') {
-          car.landedJump = true;
-        } else if (car.x > -6.6 && car.x < 2.2) {
-          car.crashed = true;
-          car.lastImpactImpulse = 10;
-        }
-      }
+      car.suspensionCompression = clamp(Math.abs(car.vy) / 7.5, 0.2, 1.0);
     }
   }
 
@@ -298,10 +248,10 @@ export function stepVehiclePhysics(car, input, track, dt, cfg = track.physicsCon
   car.wheelSpin += (vFwd / wheelRadius) * dt;
   car.suspensionCompression *= Math.max(0, 1 - 6.0 * dt);
 
-  resolveBarrierCollisions(car, track, carRadius, crashImpactSpeed);
+  resolveBarrierCollisions(car, track, carRadius, crashImpactSpeed, damageThreshold);
 
   const prevS = car.trackS;
-  const proj = track.projectXZ(car.x, car.z, prevS, false, car.y);
+  const proj = track.projectXZ(car.x, car.z, prevS, car.y);
   car.trackS = proj.s ?? proj.sample.s;
 
   let ds = car.trackS - prevS;
@@ -310,7 +260,7 @@ export function stepVehiclePhysics(car, input, track, dt, cfg = track.physicsCon
   car.totalProgress += ds;
   car.lapProgress = car.totalProgress / track.totalLength;
 
-  if (car.grounded && !proj.sample.isJumpGap && !car.onTakeoffRamp) {
+  if (car.grounded) {
     const absLat = Math.abs(proj.lateralOffset);
     const curHit = track.sampleGround(car.x, car.y + 0.10, car.z, maxStepUp);
     const actuallyOnGround = curHit.hit && car.y <= curHit.y + 0.16;
@@ -326,7 +276,7 @@ export function stepVehiclePhysics(car, input, track, dt, cfg = track.physicsCon
   }
 }
 
-function resolveBarrierCollisions(car, track, carRadius = 0.22, crashImpactSpeed = 1.65) {
+function resolveBarrierCollisions(car, track, carRadius = 0.22, crashImpactSpeed = 0.58, damageThreshold = 0.75) {
   const barriers = track.getNearbyBarriers(car.x, car.z);
   for (let i = 0; i < barriers.length; i++) {
     const b = barriers[i];
@@ -353,20 +303,23 @@ function resolveBarrierCollisions(car, track, carRadius = 0.22, crashImpactSpeed
       if (vn < 0) {
         const impact = -vn;
         car.lastImpactImpulse = Math.max(car.lastImpactImpulse, impact);
-        const restitution = 0.35;
+        const restitution = 0.42;
         car.vx -= (1 + restitution) * vn * nx;
         car.vz -= (1 + restitution) * vn * nz;
-        car.vx *= 0.85;
-        car.vz *= 0.85;
-        if (impact > crashImpactSpeed) {
-          car.crashed = true;
-        }
+        car.vx *= 0.78;
+        car.vz *= 0.78;
+        const rx = Math.cos(car.yaw);
+        const rz = -Math.sin(car.yaw);
+        car.yawRate = clamp(car.yawRate - (rx * nx + rz * nz) * impact * 2.2, -5.5, 5.5);
+        car.suspensionCompression = Math.max(car.suspensionCompression, clamp(impact * 0.9, 0.2, 1.0));
+        if (impact > 0.14) car.damage += impact;
+        if (impact > crashImpactSpeed || car.damage >= damageThreshold) car.crashed = true;
       }
     }
   }
 }
 
-export function resolveCarToCarCollisions(cars, carRadius = 0.21) {
+export function resolveCarToCarCollisions(cars, carRadius = 0.22, carCrashImpulse = 0.65, damageThreshold = 0.75) {
   const minDist = carRadius * 2;
   for (let i = 0; i < cars.length; i++) {
     const a = cars[i];
@@ -392,7 +345,7 @@ export function resolveCarToCarCollisions(cars, carRadius = 0.21) {
         const rvz = b.vz - a.vz;
         const velAlongNormal = rvx * nx + rvz * nz;
         if (velAlongNormal < 0) {
-          const restitution = 0.45;
+          const restitution = 0.55;
           const impulse = -(1 + restitution) * velAlongNormal * 0.5;
           a.vx -= impulse * nx;
           a.vz -= impulse * nz;
@@ -400,10 +353,19 @@ export function resolveCarToCarCollisions(cars, carRadius = 0.21) {
           b.vz += impulse * nz;
           a.lastImpactImpulse = Math.max(a.lastImpactImpulse, impulse);
           b.lastImpactImpulse = Math.max(b.lastImpactImpulse, impulse);
-          if (impulse > 4.2) {
-            a.crashed = true;
-            b.crashed = true;
+          const arx = Math.cos(a.yaw), arz = -Math.sin(a.yaw);
+          const brx = Math.cos(b.yaw), brz = -Math.sin(b.yaw);
+          a.yawRate = clamp(a.yawRate + (arx * nx + arz * nz) * impulse * 1.8, -5.5, 5.5);
+          b.yawRate = clamp(b.yawRate - (brx * nx + brz * nz) * impulse * 1.8, -5.5, 5.5);
+          a.suspensionCompression = Math.max(a.suspensionCompression, clamp(impulse * 0.8, 0.15, 1.0));
+          b.suspensionCompression = Math.max(b.suspensionCompression, clamp(impulse * 0.8, 0.15, 1.0));
+
+          if (impulse > 0.16) {
+            a.damage += impulse;
+            b.damage += impulse;
           }
+          if (impulse > carCrashImpulse || a.damage >= damageThreshold) a.crashed = true;
+          if (impulse > carCrashImpulse || b.damage >= damageThreshold) b.crashed = true;
         }
       }
     }
