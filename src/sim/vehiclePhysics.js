@@ -2,7 +2,7 @@ import { TRACK_CONFIGS } from './trackGeometry.js';
 
 export const DEFAULT_PHYSICS_CONFIG = TRACK_CONFIGS.japan.physicsConfig;
 
-export function createInitialVehicleState(id, slot, x, y, z, yaw, track, carModelId = 'sport') {
+export function createInitialVehicleState(id, slot, x, y, z, yaw, track, carModelId = 'race_car_01') {
   const proj = track.projectXZ(x, z, undefined, true, y);
   return {
     id,
@@ -36,6 +36,7 @@ export function createInitialVehicleState(id, slot, x, y, z, yaw, track, carMode
     throttleInput: 0,
     brakeInput: 0,
     lastImpactImpulse: 0,
+    damage: 0,
     crashed: false,
     offTrack: false,
     trackS: proj.s ?? proj.sample.s,
@@ -55,7 +56,8 @@ export function stepVehiclePhysics(car, input, track, dt, cfg = track.physicsCon
   const carRadius = cfg.carRadius ?? 0.25;
   const wheelRadius = cfg.wheelRadius ?? 0.08;
   const offTrackMargin = cfg.offTrackMargin ?? 0.25;
-  const crashImpactSpeed = cfg.crashImpactSpeed ?? 1.6;
+  const crashImpactSpeed = cfg.crashImpactSpeed ?? 0.58;
+  const damageThreshold = cfg.damageThreshold ?? 0.75;
 
   if (car.crashed || car.finished) {
     car.vx *= Math.max(0, 1 - 4.5 * dt);
@@ -302,7 +304,7 @@ export function stepVehiclePhysics(car, input, track, dt, cfg = track.physicsCon
   car.wheelSpin += (vFwd / wheelRadius) * dt;
   car.suspensionCompression *= Math.max(0, 1 - 6.0 * dt);
 
-  resolveBarrierCollisions(car, track, carRadius, crashImpactSpeed);
+  resolveBarrierCollisions(car, track, carRadius, crashImpactSpeed, damageThreshold);
 
   const prevS = car.trackS;
   const proj = track.projectXZ(car.x, car.z, prevS, false, car.y);
@@ -330,7 +332,7 @@ export function stepVehiclePhysics(car, input, track, dt, cfg = track.physicsCon
   }
 }
 
-function resolveBarrierCollisions(car, track, carRadius = 0.22, crashImpactSpeed = 1.65) {
+function resolveBarrierCollisions(car, track, carRadius = 0.22, crashImpactSpeed = 0.58, damageThreshold = 0.75) {
   const barriers = track.getNearbyBarriers(car.x, car.z);
   for (let i = 0; i < barriers.length; i++) {
     const b = barriers[i];
@@ -357,12 +359,20 @@ function resolveBarrierCollisions(car, track, carRadius = 0.22, crashImpactSpeed
       if (vn < 0) {
         const impact = -vn;
         car.lastImpactImpulse = Math.max(car.lastImpactImpulse, impact);
-        const restitution = 0.35;
+        const restitution = 0.42;
         car.vx -= (1 + restitution) * vn * nx;
         car.vz -= (1 + restitution) * vn * nz;
-        car.vx *= 0.85;
-        car.vz *= 0.85;
-        if (impact > crashImpactSpeed) {
+        car.vx *= 0.78;
+        car.vz *= 0.78;
+        // Rigid-body rotational deflection kick + suspension jolt on solid barrier hit
+        const rx = Math.cos(car.yaw);
+        const rz = -Math.sin(car.yaw);
+        car.yawRate = clamp(car.yawRate - (rx * nx + rz * nz) * impact * 2.2, -5.5, 5.5);
+        car.suspensionCompression = Math.max(car.suspensionCompression, clamp(impact * 0.9, 0.2, 1.0));
+        if (impact > 0.14) {
+          car.damage += impact;
+        }
+        if (impact > crashImpactSpeed || car.damage >= damageThreshold) {
           car.crashed = true;
         }
       }
@@ -370,7 +380,7 @@ function resolveBarrierCollisions(car, track, carRadius = 0.22, crashImpactSpeed
   }
 }
 
-export function resolveCarToCarCollisions(cars, carRadius = 0.21) {
+export function resolveCarToCarCollisions(cars, carRadius = 0.22, carCrashImpulse = 0.65, damageThreshold = 0.75) {
   const minDist = carRadius * 2;
   for (let i = 0; i < cars.length; i++) {
     const a = cars[i];
@@ -396,7 +406,7 @@ export function resolveCarToCarCollisions(cars, carRadius = 0.21) {
         const rvz = b.vz - a.vz;
         const velAlongNormal = rvx * nx + rvz * nz;
         if (velAlongNormal < 0) {
-          const restitution = 0.45;
+          const restitution = 0.55;
           const impulse = -(1 + restitution) * velAlongNormal * 0.5;
           a.vx -= impulse * nx;
           a.vz -= impulse * nz;
@@ -404,9 +414,21 @@ export function resolveCarToCarCollisions(cars, carRadius = 0.21) {
           b.vz += impulse * nz;
           a.lastImpactImpulse = Math.max(a.lastImpactImpulse, impulse);
           b.lastImpactImpulse = Math.max(b.lastImpactImpulse, impulse);
-          if (impulse > 4.2) {
-            a.crashed = true;
-            b.crashed = true;
+          // Solid angular spin impulse & shock compression on car-to-car collision
+          const arx = Math.cos(a.yaw), arz = -Math.sin(a.yaw);
+          const brx = Math.cos(b.yaw), brz = -Math.sin(b.yaw);
+          a.yawRate = clamp(a.yawRate + (arx * nx + arz * nz) * impulse * 1.8, -5.5, 5.5);
+          b.yawRate = clamp(b.yawRate - (brx * nx + brz * nz) * impulse * 1.8, -5.5, 5.5);
+          a.suspensionCompression = Math.max(a.suspensionCompression, clamp(impulse * 0.8, 0.15, 1.0));
+          b.suspensionCompression = Math.max(b.suspensionCompression, clamp(impulse * 0.8, 0.15, 1.0));
+
+          if (impulse > 0.16) {
+            a.damage += impulse;
+            b.damage += impulse;
+          }
+          if (impulse > carCrashImpulse || a.damage >= damageThreshold || b.damage >= damageThreshold) {
+            if (impulse > carCrashImpulse || a.damage >= damageThreshold) a.crashed = true;
+            if (impulse > carCrashImpulse || b.damage >= damageThreshold) b.crashed = true;
           }
         }
       }

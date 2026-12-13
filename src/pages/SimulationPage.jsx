@@ -18,6 +18,7 @@ import { PPOAgent } from '../sim/ppoAgent.js';
 import { RaceEnvironment } from '../sim/raceEnv.js';
 import {
   CAR_PACK_MODELS,
+  DEFAULT_BOT_MODEL,
   DEFAULT_CAR_MODEL,
   DEFAULT_TRACK_ID,
   RaceTrack,
@@ -253,6 +254,8 @@ function MinimapWidget({ track, hero, rivals, crashes }) {
 export function SimulationPage() {
   const [trackId, setTrackId] = useState(() => trainingStore.config.trackId || DEFAULT_TRACK_ID);
   const [heroCarModel, setHeroCarModel] = useState(() => trainingStore.config.heroCarModel || DEFAULT_CAR_MODEL);
+  const [botCarModel, setBotCarModel] = useState(() => trainingStore.config.botCarModel || DEFAULT_BOT_MODEL);
+  const [botOpacity, setBotOpacity] = useState(() => trainingStore.config.botOpacity ?? 0.30);
   const track = useMemo(() => new RaceTrack(trackId), [trackId]);
   const agentRef = useRef(new PPOAgent(2026));
   const envRef = useRef(null);
@@ -293,6 +296,7 @@ export function SimulationPage() {
       {
         heroSlot,
         heroCarModel,
+        botCarModel,
         rivalDifficulty,
         numGhostLearners: 4,
         evalDeterministic: false,
@@ -328,14 +332,17 @@ export function SimulationPage() {
     (newTrackId) => {
       const nextTrack = new RaceTrack(newTrackId);
       const nextCar = newTrackId !== 'stunt' && heroCarModel === 'f1_legacy' ? DEFAULT_CAR_MODEL : heroCarModel;
+      const nextBot = newTrackId !== 'stunt' && botCarModel === 'f1_legacy' ? DEFAULT_BOT_MODEL : botCarModel;
       setTrackId(newTrackId);
       if (nextCar !== heroCarModel) setHeroCarModel(nextCar);
+      if (nextBot !== botCarModel) setBotCarModel(nextBot);
       const nextEnv = new RaceEnvironment(
         nextTrack,
         agentRef.current,
         {
           heroSlot,
           heroCarModel: nextCar,
+          botCarModel: nextBot,
           rivalDifficulty,
           numGhostLearners: showGhosts ? 4 : 0,
           evalDeterministic: evalMode,
@@ -348,11 +355,13 @@ export function SimulationPage() {
         ...trainingStore.config,
         trackId: newTrackId,
         heroCarModel: nextCar,
+        botCarModel: nextBot,
+        botOpacity,
       };
       setSnap(nextEnv.getSnapshot());
       setOutcomeBanner({ text: `LOADED CIRCUIT: ${nextTrack.name.toUpperCase()}`, tone: 'good', key: Date.now() });
     },
-    [heroSlot, heroCarModel, rivalDifficulty, showGhosts, evalMode, episodes.length, onEpisodeCompleted]
+    [heroSlot, heroCarModel, botCarModel, botOpacity, rivalDifficulty, showGhosts, evalMode, episodes.length, onEpisodeCompleted]
   );
 
   useEffect(() => {
@@ -361,22 +370,26 @@ export function SimulationPage() {
     const needsReset =
       env.config.heroSlot !== heroSlot ||
       env.config.heroCarModel !== heroCarModel ||
+      env.config.botCarModel !== botCarModel ||
       env.config.rivalDifficulty !== rivalDifficulty ||
       env.config.numGhostLearners !== (showGhosts ? 4 : 0);
     env.config.heroSlot = heroSlot;
     env.config.heroCarModel = heroCarModel;
+    env.config.botCarModel = botCarModel;
     env.config.rivalDifficulty = rivalDifficulty;
     env.config.numGhostLearners = showGhosts ? 4 : 0;
     env.config.evalDeterministic = evalMode;
     trainingStore.config = {
       trackId,
       heroCarModel,
+      botCarModel,
+      botOpacity,
       heroSlot,
       rivalDifficulty,
       numGhostLearners: env.config.numGhostLearners,
     };
     if (needsReset) env.resetEpisode();
-  }, [trackId, heroCarModel, heroSlot, rivalDifficulty, showGhosts, evalMode]);
+  }, [trackId, heroCarModel, botCarModel, botOpacity, heroSlot, rivalDifficulty, showGhosts, evalMode]);
 
   const lastHudSyncRef = useRef(0);
   const handleFrameTick = useCallback(() => {
@@ -495,6 +508,8 @@ export function SimulationPage() {
           trackId={trackId}
           heroSlot={heroSlot}
           heroCarModel={heroCarModel}
+          botCarModel={botCarModel}
+          botOpacity={botOpacity}
           cameraMode={cameraMode}
           showRays={showRays}
           showGhosts={showGhosts}
@@ -666,12 +681,12 @@ export function SimulationPage() {
             <div>
               <label className="field-lbl">Track Circuit</label>
               <select className="dark-select" value={trackId} onChange={(e) => handleTrackChange(e.target.value)}>
-                <option value="japan">WKC Japan Circuit (New)</option>
+                <option value="japan">WKC Japan Circuit</option>
                 <option value="stunt">Stunt Jump Track (Legacy)</option>
               </select>
             </div>
             <div>
-              <label className="field-lbl">Hero Car Model</label>
+              <label className="field-lbl">Main AI Car</label>
               <select className="dark-select" value={heroCarModel} onChange={(e) => setHeroCarModel(e.target.value)}>
                 {CAR_PACK_MODELS.map((m) => (
                   <option key={m.id} value={m.id}>
@@ -680,6 +695,32 @@ export function SimulationPage() {
                 ))}
                 {trackId === 'stunt' && <option value="f1_legacy">Legacy Low-Poly F1</option>}
               </select>
+            </div>
+          </div>
+
+          <div className="control-grid">
+            <div>
+              <label className="field-lbl">Bot Cars (Translucent)</label>
+              <select className="dark-select" value={botCarModel} onChange={(e) => setBotCarModel(e.target.value)}>
+                <option value="subaru_wrx_sti">Subaru WRX STI</option>
+                <option value="race_car_01">Race Car 01 (Ghost)</option>
+                {trackId === 'stunt' && <option value="f1_legacy">Legacy Low-Poly F1</option>}
+              </select>
+            </div>
+            <div>
+              <label className="field-lbl" style={{ display: 'flex', justifyContent: 'space-between' }}>
+                <span>Bot Opacity</span>
+                <span style={{ color: '#22d3ee', fontFamily: 'var(--font-mono)' }}>{Math.round(botOpacity * 100)}%</span>
+              </label>
+              <input
+                type="range"
+                min="0.15"
+                max="0.85"
+                step="0.05"
+                value={botOpacity}
+                onChange={(e) => setBotOpacity(Number(e.target.value))}
+                style={{ width: '100%', accentColor: '#22d3ee', marginTop: 6 }}
+              />
             </div>
           </div>
 
@@ -779,14 +820,19 @@ export function SimulationPage() {
             {standings.map((car) => {
               const isHero = car.id === 'hero';
               const pct = Math.max(0, Math.min(100, Math.round(car.lapProgress * 100)));
-              const modelLabel = CAR_PACK_MODELS.find((m) => m.id === car.carModelId)?.name?.split(' ').pop() || `#${car.slot}`;
+              const modelLabel =
+                car.carModelId === 'race_car_01'
+                  ? 'RaceCar 01'
+                  : car.carModelId === 'subaru_wrx_sti'
+                  ? 'Subaru Bot'
+                  : `F1 #${car.slot}`;
               return (
                 <div key={car.id} className={`standing-row ${isHero ? 'hero-row' : ''}`}>
                   <span style={{ width: 26, fontWeight: 700, color: car.rank === 1 ? '#10b981' : '#94a3b8' }}>
                     P{car.rank}
                   </span>
                   <span style={{ flex: 1, fontWeight: isHero ? 700 : 500, color: isHero ? '#22d3ee' : '#e2e8f0' }}>
-                    {isHero ? `NN HERO (${modelLabel})` : `${modelLabel} · #${car.slot}`}
+                    {isHero ? `MAIN AI (${modelLabel})` : `${modelLabel} · #${car.slot}`}
                   </span>
                   <span
                     style={{

@@ -1,7 +1,7 @@
-import { DEFAULT_CAR_MODEL, DEFAULT_TRACK_ID } from '../sim/trackGeometry.js';
+import { DEFAULT_BOT_MODEL, DEFAULT_CAR_MODEL, DEFAULT_TRACK_ID } from '../sim/trackGeometry.js';
 
-const LOCAL_STORAGE_KEY = 'apex_rl_state_v2';
-const CHANNEL_NAME = 'apex_rl_channel_v2';
+const LOCAL_STORAGE_KEY = 'apex_rl_state_v3';
+const CHANNEL_NAME = 'apex_rl_channel_v3';
 
 /**
  * Shared client + Flask REST persistence manager so both Simulation (/) and
@@ -16,6 +16,8 @@ export class TrainingStore {
     this.config = {
       trackId: DEFAULT_TRACK_ID,
       heroCarModel: DEFAULT_CAR_MODEL,
+      botCarModel: DEFAULT_BOT_MODEL,
+      botOpacity: 0.30,
       heroSlot: 4,
       rivalDifficulty: 'pro',
       numGhostLearners: 4,

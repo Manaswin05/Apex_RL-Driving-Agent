@@ -22,7 +22,9 @@ def default_state():
         "latest_agent": None,
         "config": {
             "trackId": "japan",
-            "heroCarModel": "sport",
+            "heroCarModel": "race_car_01",
+            "botCarModel": "subaru_wrx_sti",
+            "botOpacity": 0.30,
             "heroSlot": 4,
             "rivalDifficulty": "pro",
             "numGhostLearners": 4,
@@ -144,7 +146,8 @@ def serve_spa(path):
             "/api/episode",
             "/api/reset",
             "/assets/kartrider_wkc_r07_japan.glb",
-            "/assets/generic_passenger_car_pack.glb",
+            "/assets/race_car_01.glb",
+            "/assets/subaru_wrx_sti.glb",
             "/assets/low_poly_race_track.glb",
         ],
     })

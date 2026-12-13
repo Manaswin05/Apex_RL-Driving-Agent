@@ -3,15 +3,70 @@ import * as THREE from 'three';
 import { Canvas, useFrame, useThree } from '@react-three/fiber';
 import { OrbitControls, useGLTF } from '@react-three/drei';
 import {
-  CAR_PACK_MODELS,
+  DEFAULT_BOT_MODEL,
   DEFAULT_CAR_MODEL,
   DEFAULT_TRACK_ID,
   getTrackConfig,
 } from '../sim/trackGeometry.js';
 
+function cloneMeshesWithTransform(nodesOrMeshes, transformMatrix, materialOverrideMap = null, opacityOverride = null) {
+  const parts = [];
+  const matCache = materialOverrideMap || new Map();
+
+  const getMat = (origMat) => {
+    if (opacityOverride === null) return origMat;
+    if (Array.isArray(origMat)) return origMat.map((m) => getMat(m));
+    if (!origMat) return origMat;
+    if (matCache.has(origMat)) return matCache.get(origMat);
+    const cloned = origMat.clone();
+    cloned.transparent = true;
+    cloned.opacity = opacityOverride;
+    cloned.depthWrite = opacityOverride >= 0.85;
+    matCache.set(origMat, cloned);
+    return cloned;
+  };
+
+  const visitMesh = (obj) => {
+    if (!obj.isMesh || !obj.geometry) return;
+    const g = obj.geometry.clone();
+    const mat = new THREE.Matrix4().multiplyMatrices(transformMatrix, obj.matrixWorld);
+    g.applyMatrix4(mat);
+    if (!g.attributes.normal) g.computeVertexNormals();
+    parts.push({ geometry: g, material: getMat(obj.material) });
+  };
+
+  for (const item of nodesOrMeshes) {
+    if (!item) continue;
+    if (item.isMesh) {
+      visitMesh(item);
+    } else {
+      item.traverse((c) => {
+        if (c.isMesh) visitMesh(c);
+      });
+    }
+  }
+  return parts;
+}
+
+function computeLocalBounds(bodyParts) {
+  const box = new THREE.Box3();
+  for (const part of bodyParts) {
+    part.geometry.computeBoundingBox();
+    if (part.geometry.boundingBox) box.union(part.geometry.boundingBox);
+  }
+  if (box.isEmpty()) {
+    return { halfW: 0.21, rearZ: 0.48, tailY: 0.16, exhaustY: 0.06 };
+  }
+  return {
+    halfW: Math.max(0.14, 0.5 * (box.max.x - box.min.x)),
+    rearZ: box.max.z,
+    tailY: Math.max(0.10, box.min.y + 0.36 * (box.max.y - box.min.y)),
+    exhaustY: Math.max(0.05, box.min.y + 0.04),
+  };
+}
+
 /**
- * Splits a merged 4-wheel GLB mesh (low_poly_race_track.glb) into body + 4 independent
- * centered wheel parts (FL, FR, RL, RR) normalized to face -Z with y_min = 0.
+ * Extracts legacy low_poly_race_track.glb car template (body + 4 wheel hubs).
  */
 function extractLegacyVehicleTemplate(sceneRoot, carNodeName, wheelNodeName) {
   sceneRoot.updateMatrixWorld(true);
@@ -76,47 +131,25 @@ function extractLegacyVehicleTemplate(sceneRoot, carNodeName, wheelNodeName) {
   const normalMat = new THREE.Matrix3().getNormalMatrix(wMat);
   const triCount = wIdx ? wIdx.count / 3 : wPos.count / 3;
 
-  const v0 = new THREE.Vector3();
-  const v1 = new THREE.Vector3();
-  const v2 = new THREE.Vector3();
-  const nVec = new THREE.Vector3();
-
+  const v0 = new THREE.Vector3(), v1 = new THREE.Vector3(), v2 = new THREE.Vector3(), nVec = new THREE.Vector3();
   for (let t = 0; t < triCount; t++) {
     const i0 = wIdx ? wIdx.getX(t * 3) : t * 3;
     const i1 = wIdx ? wIdx.getX(t * 3 + 1) : t * 3 + 1;
     const i2 = wIdx ? wIdx.getX(t * 3 + 2) : t * 3 + 2;
-
     v0.fromBufferAttribute(wPos, i0).applyMatrix4(wMat);
     v1.fromBufferAttribute(wPos, i1).applyMatrix4(wMat);
     v2.fromBufferAttribute(wPos, i2).applyMatrix4(wMat);
-
-    const triCx = (v0.x + v1.x + v2.x) / 3 - cx;
-    const triCz = (v0.z + v1.z + v2.z) / 3 - cz;
-    const key = (triCz < 0 ? 'F' : 'R') + (triCx < 0 ? 'L' : 'R');
+    const key = ((v0.z + v1.z + v2.z) / 3 - cz < 0 ? 'F' : 'R') + ((v0.x + v1.x + v2.x) / 3 - cx < 0 ? 'L' : 'R');
     const b = quadBuckets[key];
-
-    const verts = [
-      { v: v0, idx: i0 },
-      { v: v1, idx: i1 },
-      { v: v2, idx: i2 },
-    ];
-    for (const item of verts) {
-      const lx = item.v.x - cx;
-      const ly = item.v.y - y0;
-      const lz = item.v.z - cz;
+    for (const item of [{ v: v0, idx: i0 }, { v: v1, idx: i1 }, { v: v2, idx: i2 }]) {
+      const lx = item.v.x - cx, ly = item.v.y - y0, lz = item.v.z - cz;
       b.pos.push(lx, ly, lz);
-      b.sumX += lx;
-      b.sumY += ly;
-      b.sumZ += lz;
-      b.cnt++;
-
+      b.sumX += lx; b.sumY += ly; b.sumZ += lz; b.cnt++;
       if (wNorm) {
         nVec.fromBufferAttribute(wNorm, item.idx).applyMatrix3(normalMat).normalize();
         b.norm.push(nVec.x, nVec.y, nVec.z);
       }
-      if (wUv) {
-        b.uv.push(wUv.getX(item.idx), wUv.getY(item.idx));
-      }
+      if (wUv) b.uv.push(wUv.getX(item.idx), wUv.getY(item.idx));
     }
   }
 
@@ -131,142 +164,234 @@ function extractLegacyVehicleTemplate(sceneRoot, carNodeName, wheelNodeName) {
     }
     const g = new THREE.BufferGeometry();
     g.setAttribute('position', new THREE.BufferAttribute(centeredPos, 3));
-    if (b.norm.length === b.pos.length) {
-      g.setAttribute('normal', new THREE.BufferAttribute(new Float32Array(b.norm), 3));
+    if (b.norm.length === b.pos.length) g.setAttribute('normal', new THREE.BufferAttribute(new Float32Array(b.norm), 3));
+    else g.computeVertexNormals();
+    if (b.uv.length > 0) g.setAttribute('uv', new THREE.BufferAttribute(new Float32Array(b.uv), 2));
+    wheels[key] = { hub, parts: [{ geometry: g, material: wheelMesh.material }], caliperParts: [] };
+  }
+
+  const bodyParts = [{ geometry: bodyGeom, material: carMesh.material }];
+  return { id: carNodeName, bodyParts, wheels, bounds: computeLocalBounds(bodyParts), clonedMaterials: [] };
+}
+
+/**
+ * Extracts assets/race_car_01.glb (+Z forward -> rotated Math.PI to -Z forward).
+ * Separates rotating tires/rims/discs from non-spinning brake calipers on FL/FR/RL/RR.
+ */
+function extractRaceCar01Template(sceneRoot, targetScale = 0.215, opacityOverride = null) {
+  sceneRoot.updateMatrixWorld(true);
+  const bodyMeshes = [];
+  const wheelMeshes = [];
+  const caliperMeshes = [];
+
+  sceneRoot.traverse((obj) => {
+    if (!obj.isMesh) return;
+    let cur = obj;
+    let chain = '';
+    while (cur) {
+      chain += ' ' + (cur.name || '').toLowerCase();
+      cur = cur.parent;
+    }
+    if (chain.includes('caliper')) {
+      caliperMeshes.push(obj);
+    } else if (
+      chain.includes('tire_') ||
+      chain.includes('wheel_n3d') ||
+      chain.includes('wheel_lr') ||
+      chain.includes('wheel_rf') ||
+      chain.includes('wheel_rr') ||
+      chain.includes('brakedisc') ||
+      chain.includes('valvestem') ||
+      chain.includes('wheelnut') ||
+      chain.includes('_hub_') ||
+      chain.includes('_wheel_')
+    ) {
+      wheelMeshes.push(obj);
     } else {
-      g.computeVertexNormals();
+      bodyMeshes.push(obj);
     }
-    if (b.uv.length > 0) {
-      g.setAttribute('uv', new THREE.BufferAttribute(new Float32Array(b.uv), 2));
+  });
+
+  // Identify the 4 tire clusters cleanly by name pattern
+  const tireCenters = [];
+  let minWheelY = Infinity;
+  for (const tag of ['tire_lf', 'tire_rf', 'tire_lr', 'tire_rr']) {
+    const tObj = sceneRoot.traverse((o) => o);
+    void tObj;
+    const matches = wheelMeshes.filter((m) => (m.name || '').toLowerCase().includes(tag) || (m.parent?.name || '').toLowerCase().includes(tag));
+    const box = new THREE.Box3();
+    for (const m of matches) box.expandByObject(m);
+    if (!box.isEmpty()) {
+      minWheelY = Math.min(minWheelY, box.min.y);
+      tireCenters.push(box.getCenter(new THREE.Vector3()));
     }
-    wheels[key] = { hub, parts: [{ geometry: g, material: wheelMesh.material }] };
+  }
+  if (!Number.isFinite(minWheelY)) minWheelY = -0.01;
+  const midX = tireCenters.length ? tireCenters.reduce((s, c) => s + c.x, 0) / tireCenters.length : 0;
+  const midZ = tireCenters.length ? tireCenters.reduce((s, c) => s + c.z, 0) / tireCenters.length : 0;
+
+  // race_car_01 faces +Z in source GLB -> rotate Math.PI around Y to face -Z
+  const mScale = new THREE.Matrix4().makeScale(targetScale, targetScale, targetScale);
+  const mRot = new THREE.Matrix4().makeRotationY(Math.PI);
+  const mTrans = new THREE.Matrix4().makeTranslation(-midX, -minWheelY, -midZ);
+  const bodyMatrix = new THREE.Matrix4().multiplyMatrices(mScale, new THREE.Matrix4().multiplyMatrices(mRot, mTrans));
+
+  const matMap = new Map();
+  const bodyParts = cloneMeshesWithTransform(bodyMeshes, bodyMatrix, matMap, opacityOverride);
+
+  // Transform the 4 tire centroids into canonical local -Z forward frame and assign FL, FR, RL, RR
+  const localTires = tireCenters.map((c) => c.clone().applyMatrix4(bodyMatrix));
+  localTires.sort((a, b) => a.z - b.z);
+  const fronts = localTires.slice(0, 2).sort((a, b) => a.x - b.x);
+  const rears = localTires.slice(2, 4).sort((a, b) => a.x - b.x);
+  const hubs = {
+    FL: fronts[0] || new THREE.Vector3(-0.17, 0.07, -0.28),
+    FR: fronts[1] || new THREE.Vector3(0.17, 0.07, -0.28),
+    RL: rears[0] || new THREE.Vector3(-0.17, 0.07, 0.28),
+    RR: rears[1] || new THREE.Vector3(0.17, 0.07, 0.28),
+  };
+
+  const cornerBuckets = { FL: [], FR: [], RL: [], RR: [] };
+  const caliperBuckets = { FL: [], FR: [], RL: [], RR: [] };
+  const nearestCorner = (mesh) => {
+    const pos = new THREE.Box3().setFromObject(mesh).getCenter(new THREE.Vector3()).applyMatrix4(bodyMatrix);
+    let bestKey = 'FL', bestD = Infinity;
+    for (const [k, h] of Object.entries(hubs)) {
+      const d = Math.hypot(pos.x - h.x, pos.z - h.z);
+      if (d < bestD) { bestD = d; bestKey = k; }
+    }
+    return bestKey;
+  };
+  for (const m of wheelMeshes) cornerBuckets[nearestCorner(m)].push(m);
+  for (const m of caliperMeshes) caliperBuckets[nearestCorner(m)].push(m);
+
+  const wheels = {};
+  for (const [k, h] of Object.entries(hubs)) {
+    const wMat = new THREE.Matrix4().makeTranslation(-h.x, -h.y, -h.z).multiply(bodyMatrix);
+    wheels[k] = {
+      hub: [h.x, h.y, h.z],
+      parts: cloneMeshesWithTransform(cornerBuckets[k], wMat, matMap, opacityOverride),
+      caliperParts: cloneMeshesWithTransform(caliperBuckets[k], wMat, matMap, opacityOverride),
+    };
   }
 
   return {
-    id: carNodeName,
-    bodyParts: [{ geometry: bodyGeom, material: carMesh.material }],
+    id: 'race_car_01',
+    bodyParts,
     wheels,
+    bounds: computeLocalBounds(bodyParts),
+    clonedMaterials: [...matMap.values()],
   };
 }
 
 /**
- * Extracts all 10 multi-material animated passenger vehicles from generic_passenger_car_pack.glb.
- * Groups each body node with its 4 nearest independent wheel pivots (bypassing duplicate GLTF names),
- * aligns radially-inward forward axis to local -Z, grounds wheel bottoms to y = 0, and scales to track.
+ * Extracts assets/subaru_wrx_sti.glb (+X forward -> rotated +Math.PI/2 to -Z forward).
+ * Separates WRX-body, spinning tires/rims/discs (FL, FR, RL, RR), and brake calipers,
+ * applying translucent bot opacity so the main AI stays in focus.
  */
-function extractCarPackTemplates(carPackScene, targetScale = 0.22) {
-  carPackScene.updateMatrixWorld(true);
-  const rootGroup = carPackScene.getObjectByName('RootNode') || carPackScene.children[0] || carPackScene;
+function extractSubaruBotTemplate(sceneRoot, targetScale = 0.215, opacityOverride = 0.30) {
+  sceneRoot.updateMatrixWorld(true);
+  const bodyMeshes = [];
+  const wheelMeshes = [];
+  const caliperMeshes = [];
+  const tireGroups = [];
 
-  const bodyNodes = [];
-  const wheelNodes = [];
-
-  for (const child of rootGroup.children) {
-    const low = (child.name || '').toLowerCase();
-    const box = new THREE.Box3().setFromObject(child);
-    if (box.isEmpty()) continue;
-    const center = box.getCenter(new THREE.Vector3());
-    if (low.includes('body')) {
-      bodyNodes.push({ node: child, lowName: low, box, center });
-    } else if (low.includes('wheel')) {
-      wheelNodes.push({ node: child, lowName: low, box, center });
+  sceneRoot.traverse((obj) => {
+    if (!obj.isMesh) return;
+    let cur = obj;
+    let chain = '';
+    while (cur) {
+      chain += ' ' + (cur.name || '').toLowerCase();
+      cur = cur.parent;
     }
-  }
+    if (chain.includes('wrx-body')) {
+      bodyMeshes.push(obj);
+    } else if (chain.includes('wheelbrake')) {
+      caliperMeshes.push(obj);
+    } else {
+      wheelMeshes.push(obj);
+      if ((obj.name || '').toLowerCase().includes('tire') || (obj.parent?.name || '').toLowerCase().includes('tire')) {
+        tireGroups.push(obj);
+      }
+    }
+  });
 
-  const cloneTransformedParts = (rootNode, transformMatrix) => {
-    const parts = [];
-    rootNode.traverse((obj) => {
-      if (!obj.isMesh || !obj.geometry) return;
-      const g = obj.geometry.clone();
-      const mat = new THREE.Matrix4().multiplyMatrices(transformMatrix, obj.matrixWorld);
-      g.applyMatrix4(mat);
-      if (!g.attributes.normal) g.computeVertexNormals();
-      parts.push({ geometry: g, material: obj.material });
-    });
-    return parts;
+  // Group Tire meshes into the 4 wheel corners in world space before rotation
+  const worldTires = [];
+  let minWheelY = Infinity;
+  for (const m of tireGroups) {
+    const box = new THREE.Box3().setFromObject(m);
+    if (box.isEmpty()) continue;
+    minWheelY = Math.min(minWheelY, box.min.y);
+    const c = box.getCenter(new THREE.Vector3());
+    const existing = worldTires.find((t) => Math.hypot(t.x - c.x, t.z - c.z) < 0.45);
+    if (!existing) worldTires.push(c);
+  }
+  if (!Number.isFinite(minWheelY)) minWheelY = -0.01;
+  const midX = worldTires.length ? worldTires.reduce((s, c) => s + c.x, 0) / worldTires.length : 0;
+  const midZ = worldTires.length ? worldTires.reduce((s, c) => s + c.z, 0) / worldTires.length : 0;
+
+  // Subaru WRX STI faces +X in source GLB -> rotate +Math.PI/2 around Y to face -Z
+  const mScale = new THREE.Matrix4().makeScale(targetScale, targetScale, targetScale);
+  const mRot = new THREE.Matrix4().makeRotationY(Math.PI / 2);
+  const mTrans = new THREE.Matrix4().makeTranslation(-midX, -minWheelY, -midZ);
+  const bodyMatrix = new THREE.Matrix4().multiplyMatrices(mScale, new THREE.Matrix4().multiplyMatrices(mRot, mTrans));
+
+  const matMap = new Map();
+  const bodyParts = cloneMeshesWithTransform(bodyMeshes, bodyMatrix, matMap, opacityOverride);
+
+  const localTires = worldTires.map((c) => c.clone().applyMatrix4(bodyMatrix));
+  localTires.sort((a, b) => a.z - b.z);
+  const fronts = localTires.slice(0, 2).sort((a, b) => a.x - b.x);
+  const rears = localTires.slice(2, 4).sort((a, b) => a.x - b.x);
+  const hubs = {
+    FL: fronts[0] || new THREE.Vector3(-0.17, 0.08, -0.31),
+    FR: fronts[1] || new THREE.Vector3(0.17, 0.08, -0.31),
+    RL: rears[0] || new THREE.Vector3(-0.17, 0.08, 0.28),
+    RR: rears[1] || new THREE.Vector3(0.17, 0.08, 0.28),
   };
 
-  const templates = {};
-  for (const spec of CAR_PACK_MODELS) {
-    const bEntry = bodyNodes.find((b) => b.lowName.includes(spec.bodyMatch));
-    if (!bEntry) continue;
-
-    // Pair body with its 4 nearest wheel nodes in XZ
-    const myWheels = [...wheelNodes]
-      .sort(
-        (a, b) =>
-          Math.hypot(a.center.x - bEntry.center.x, a.center.z - bEntry.center.z) -
-          Math.hypot(b.center.x - bEntry.center.x, b.center.z - bEntry.center.z)
-      )
-      .slice(0, 4);
-    if (myWheels.length < 4) continue;
-
-    const midX = myWheels.reduce((s, w) => s + w.center.x, 0) / 4;
-    const midZ = myWheels.reduce((s, w) => s + w.center.z, 0) / 4;
-    const minWheelY = Math.min(...myWheels.map((w) => w.box.min.y));
-
-    // All 10 turntable cars face radially inward toward (0,0,0)
-    const fLen = Math.hypot(-midX, -midZ) || 1;
-    const fx = -midX / fLen;
-    const fz = -midZ / fLen;
-    const rotY = Math.atan2(fx, -fz);
-
-    const mScale = new THREE.Matrix4().makeScale(targetScale, targetScale, targetScale);
-    const mRot = new THREE.Matrix4().makeRotationY(rotY);
-    const mTrans = new THREE.Matrix4().makeTranslation(-midX, -minWheelY, -midZ);
-    const bodyMatrix = new THREE.Matrix4().multiplyMatrices(mScale, new THREE.Matrix4().multiplyMatrices(mRot, mTrans));
-
-    const bodyParts = cloneTransformedParts(bEntry.node, bodyMatrix);
-    const localBox = new THREE.Box3();
-    for (const part of bodyParts) {
-      part.geometry.computeBoundingBox();
-      if (part.geometry.boundingBox) localBox.union(part.geometry.boundingBox);
+  const cornerBuckets = { FL: [], FR: [], RL: [], RR: [] };
+  const caliperBuckets = { FL: [], FR: [], RL: [], RR: [] };
+  const nearestCorner = (mesh) => {
+    const pos = new THREE.Box3().setFromObject(mesh).getCenter(new THREE.Vector3()).applyMatrix4(bodyMatrix);
+    let bestKey = 'FL', bestD = Infinity;
+    for (const [k, h] of Object.entries(hubs)) {
+      const d = Math.hypot(pos.x - h.x, pos.z - h.z);
+      if (d < bestD) { bestD = d; bestKey = k; }
     }
-    const halfW = Math.max(0.14, 0.5 * (localBox.max.x - localBox.min.x));
-    const rearZ = localBox.max.z;
-    const tailY = Math.max(0.10, localBox.min.y + 0.38 * (localBox.max.y - localBox.min.y));
-    const exhaustY = Math.max(0.05, localBox.min.y + 0.04);
+    return bestKey;
+  };
+  for (const m of wheelMeshes) cornerBuckets[nearestCorner(m)].push(m);
+  for (const m of caliperMeshes) caliperBuckets[nearestCorner(m)].push(m);
 
-    const transformedWheels = myWheels.map((w) => {
-      const localHub = w.center.clone().applyMatrix4(bodyMatrix);
-      return { w, localHub };
-    });
-
-    // Sort front (-Z) vs rear (+Z), left (-X) vs right (+X)
-    transformedWheels.sort((a, b) => a.localHub.z - b.localHub.z);
-    const fronts = transformedWheels.slice(0, 2).sort((a, b) => a.localHub.x - b.localHub.x);
-    const rears = transformedWheels.slice(2, 4).sort((a, b) => a.localHub.x - b.localHub.x);
-    const slotPairs = [
-      ['FL', fronts[0]],
-      ['FR', fronts[1]],
-      ['RL', rears[0]],
-      ['RR', rears[1]],
-    ];
-
-    const wheels = {};
-    for (const [key, item] of slotPairs) {
-      const { localHub, w } = item;
-      const wMat = new THREE.Matrix4()
-        .makeTranslation(-localHub.x, -localHub.y, -localHub.z)
-        .multiply(bodyMatrix);
-      wheels[key] = {
-        hub: [localHub.x, localHub.y, localHub.z],
-        parts: cloneTransformedParts(w.node, wMat),
-      };
-    }
-
-    templates[spec.id] = {
-      id: spec.id,
-      bodyParts,
-      wheels,
-      bounds: { halfW, rearZ, tailY, exhaustY },
+  const wheels = {};
+  for (const [k, h] of Object.entries(hubs)) {
+    const wMat = new THREE.Matrix4().makeTranslation(-h.x, -h.y, -h.z).multiply(bodyMatrix);
+    wheels[k] = {
+      hub: [h.x, h.y, h.z],
+      parts: cloneMeshesWithTransform(cornerBuckets[k], wMat, matMap, opacityOverride),
+      caliperParts: cloneMeshesWithTransform(caliperBuckets[k], wMat, matMap, opacityOverride),
     };
   }
 
-  return templates;
+  return {
+    id: 'subaru_wrx_sti',
+    bodyParts,
+    wheels,
+    bounds: computeLocalBounds(bodyParts),
+    clonedMaterials: [...matMap.values()],
+  };
 }
 
-function VehicleRig({ template, carRefGetter, isHero = false, isGhost = false, ringRadius = [0.32, 0.40] }) {
+function VehicleRig({
+  template,
+  carRefGetter,
+  isHero = false,
+  isGhost = false,
+  isTranslucentBot = false,
+  ringRadius = [0.30, 0.38],
+}) {
   const rootRef = useRef();
   const bodyGroupRef = useRef();
   const steerFLRef = useRef();
@@ -285,9 +410,9 @@ function VehicleRig({ template, carRefGetter, isHero = false, isGhost = false, r
     return new THREE.MeshStandardMaterial({
       color: '#22d3ee',
       emissive: '#0891b2',
-      emissiveIntensity: 0.7,
+      emissiveIntensity: 0.65,
       transparent: true,
-      opacity: 0.28,
+      opacity: 0.22,
       roughness: 0.3,
       depthWrite: false,
     });
@@ -303,7 +428,7 @@ function VehicleRig({ template, carRefGetter, isHero = false, isGhost = false, r
     root.rotation.set(0, st.yaw, 0);
 
     if (bodyGroupRef.current) {
-      const squat = -st.suspensionCompression * 0.038;
+      const squat = -st.suspensionCompression * 0.036;
       bodyGroupRef.current.position.y = squat;
       bodyGroupRef.current.rotation.set(st.pitch, 0, -st.roll);
     }
@@ -324,12 +449,12 @@ function VehicleRig({ template, carRefGetter, isHero = false, isGhost = false, r
       const braking = st.brakeInput > 0.12 || st.crashed || st.finished;
       for (const bMesh of [brakeLRef.current, brakeRRef.current]) {
         if (!bMesh) continue;
-        bMesh.material.opacity = braking ? 0.96 : 0.32;
+        bMesh.material.opacity = braking ? (isTranslucentBot ? 0.55 : 0.96) : (isTranslucentBot ? 0.15 : 0.32);
         const bs = braking ? 1.35 : 0.85;
         bMesh.scale.set(bs, bs, 1);
       }
 
-      const boosting = !st.crashed && !st.finished && st.throttleInput > 0.58 && st.forwardSpeed > 3.2;
+      const boosting = !isTranslucentBot && !st.crashed && !st.finished && st.throttleInput > 0.58 && st.forwardSpeed > 3.2;
       const pulse = 0.72 + 0.32 * Math.sin(state.clock.elapsedTime * 38 + (st.slot || 0));
       for (const exMesh of [exhaustLRef.current, exhaustRRef.current]) {
         if (!exMesh) continue;
@@ -340,7 +465,7 @@ function VehicleRig({ template, carRefGetter, isHero = false, isGhost = false, r
         }
       }
 
-      const drifting = !st.crashed && st.grounded && st.slipIntensity > 0.18;
+      const drifting = !isTranslucentBot && !st.crashed && st.grounded && st.slipIntensity > 0.18;
       for (const smMesh of [smokeLRef.current, smokeRRef.current]) {
         if (!smMesh) continue;
         smMesh.visible = drifting;
@@ -355,9 +480,10 @@ function VehicleRig({ template, carRefGetter, isHero = false, isGhost = false, r
 
   if (!template) return null;
 
-  const bnd = template.bounds || { halfW: 0.18, rearZ: 0.44, tailY: 0.14, exhaustY: 0.06 };
-  const rlHub = template.wheels.RL?.hub || [-0.16, 0.07, 0.28];
-  const rrHub = template.wheels.RR?.hub || [0.16, 0.07, 0.28];
+  const bnd = template.bounds || { halfW: 0.21, rearZ: 0.48, tailY: 0.16, exhaustY: 0.06 };
+  const rlHub = template.wheels.RL?.hub || [-0.17, 0.07, 0.28];
+  const rrHub = template.wheels.RR?.hub || [0.17, 0.07, 0.28];
+  const castShadows = !isGhost && !isTranslucentBot;
 
   const renderWheelGroup = (key, steerRef) => {
     const wData = template.wheels[key];
@@ -370,10 +496,17 @@ function VehicleRig({ template, carRefGetter, isHero = false, isGhost = false, r
               key={`${key}_p${i}`}
               geometry={part.geometry}
               material={isGhost ? ghostMat : part.material}
-              castShadow={!isGhost}
+              castShadow={castShadows}
             />
           ))}
         </group>
+        {(wData.caliperParts || []).map((part, i) => (
+          <mesh
+            key={`${key}_cal${i}`}
+            geometry={part.geometry}
+            material={isGhost ? ghostMat : part.material}
+          />
+        ))}
       </group>
     );
   };
@@ -383,7 +516,7 @@ function VehicleRig({ template, carRefGetter, isHero = false, isGhost = false, r
       {isHero && (
         <mesh ref={ringRef} rotation={[-Math.PI / 2, 0, 0]} position={[0, 0.025, 0]}>
           <ringGeometry args={[ringRadius[0], ringRadius[1], 32]} />
-          <meshBasicMaterial color="#22d3ee" transparent opacity={0.78} side={THREE.DoubleSide} />
+          <meshBasicMaterial color="#22d3ee" transparent opacity={0.85} side={THREE.DoubleSide} />
         </mesh>
       )}
       <group ref={bodyGroupRef}>
@@ -392,18 +525,18 @@ function VehicleRig({ template, carRefGetter, isHero = false, isGhost = false, r
             key={`body_p${i}`}
             geometry={part.geometry}
             material={isGhost ? ghostMat : part.material}
-            castShadow={!isGhost}
-            receiveShadow={!isGhost}
+            castShadow={castShadows}
+            receiveShadow={castShadows}
           />
         ))}
         {!isGhost && (
           <>
             <mesh ref={brakeLRef} position={[-bnd.halfW * 0.62, bnd.tailY, bnd.rearZ + 0.004]}>
-              <boxGeometry args={[0.06, 0.032, 0.015]} />
+              <boxGeometry args={[0.055, 0.028, 0.015]} />
               <meshBasicMaterial color="#ff2a3c" transparent opacity={0.35} />
             </mesh>
             <mesh ref={brakeRRef} position={[bnd.halfW * 0.62, bnd.tailY, bnd.rearZ + 0.004]}>
-              <boxGeometry args={[0.06, 0.032, 0.015]} />
+              <boxGeometry args={[0.055, 0.028, 0.015]} />
               <meshBasicMaterial color="#ff2a3c" transparent opacity={0.35} />
             </mesh>
             <mesh
@@ -413,7 +546,7 @@ function VehicleRig({ template, carRefGetter, isHero = false, isGhost = false, r
               visible={false}
             >
               <coneGeometry args={[0.022, 0.09, 8]} />
-              <meshBasicMaterial color={isHero ? '#22d3ee' : '#f97316'} transparent opacity={0.7} />
+              <meshBasicMaterial color="#22d3ee" transparent opacity={0.75} />
             </mesh>
             <mesh
               ref={exhaustRRef}
@@ -422,12 +555,12 @@ function VehicleRig({ template, carRefGetter, isHero = false, isGhost = false, r
               visible={false}
             >
               <coneGeometry args={[0.022, 0.09, 8]} />
-              <meshBasicMaterial color={isHero ? '#22d3ee' : '#f97316'} transparent opacity={0.7} />
+              <meshBasicMaterial color="#22d3ee" transparent opacity={0.75} />
             </mesh>
           </>
         )}
       </group>
-      {!isGhost && (
+      {!isGhost && !isTranslucentBot && (
         <>
           <mesh ref={smokeLRef} position={[rlHub[0], 0.04, rlHub[2] + 0.09]} visible={false}>
             <sphereGeometry args={[0.055, 8, 8]} />
@@ -636,6 +769,8 @@ function RaceWorld({
   trackId,
   heroSlot,
   heroCarModel,
+  botCarModel,
+  botOpacity = 0.30,
   cameraMode,
   showRays,
   showGhosts,
@@ -645,10 +780,11 @@ function RaceWorld({
 }) {
   const trackConfig = useMemo(() => getTrackConfig(trackId), [trackId]);
   const trackGltf = useGLTF(trackConfig.glbUrl);
-  const carPackGltf = useGLTF('/assets/generic_passenger_car_pack.glb');
+  const raceCarGltf = useGLTF('/assets/race_car_01.glb');
+  const subaruGltf = useGLTF('/assets/subaru_wrx_sti.glb');
   const dirLightRef = useRef();
 
-  const { trackGroup, packTemplates, legacyTemplates } = useMemo(() => {
+  const { trackGroup, heroTemplates, botTemplates, legacyTemplates } = useMemo(() => {
     const cloned = trackGltf.scene.clone(true);
     cloned.traverse((obj) => {
       if (!obj.isMesh) return;
@@ -671,9 +807,30 @@ function RaceWorld({
       }
     }
 
-    const packTmpls = extractCarPackTemplates(carPackGltf.scene, trackConfig.vehicleScale ?? 0.22);
-    return { trackGroup: cloned, packTemplates: packTmpls, legacyTemplates: legTmpls };
-  }, [trackGltf, carPackGltf, trackConfig]);
+    const scale = trackConfig.vehicleScale ?? 0.215;
+    // Solid Main AI template(s)
+    const heroes = {
+      race_car_01: extractRaceCar01Template(raceCarGltf.scene, scale, null),
+      subaru_wrx_sti: extractSubaruBotTemplate(subaruGltf.scene, scale, null),
+    };
+    // Translucent low-opacity Bot templates so user focus locks on Main AI
+    const bots = {
+      subaru_wrx_sti: extractSubaruBotTemplate(subaruGltf.scene, scale, botOpacity),
+      race_car_01: extractRaceCar01Template(raceCarGltf.scene, scale, botOpacity),
+    };
+
+    return { trackGroup: cloned, heroTemplates: heroes, botTemplates: bots, legacyTemplates: legTmpls };
+  }, [trackGltf, raceCarGltf, subaruGltf, trackConfig]);
+
+  // Live update bot opacity without rebuilding geometry buffers
+  useEffect(() => {
+    for (const tmpl of Object.values(botTemplates)) {
+      for (const mat of tmpl.clonedMaterials || []) {
+        mat.opacity = botOpacity;
+        mat.depthWrite = botOpacity >= 0.85;
+      }
+    }
+  }, [botTemplates, botOpacity]);
 
   useEffect(() => {
     if (envRef.current?.track && trackGroup) {
@@ -714,31 +871,27 @@ function RaceWorld({
 
   const activeHeroSlot = heroSlot ?? envRef.current?.config?.heroSlot ?? 4;
   const activeHeroModel = heroCarModel || DEFAULT_CAR_MODEL;
+  const activeBotModel = botCarModel || DEFAULT_BOT_MODEL;
+
   const heroTemplate =
     activeHeroModel === 'f1_legacy' && legacyTemplates[activeHeroSlot]
       ? legacyTemplates[activeHeroSlot]
-      : packTemplates[activeHeroModel] || packTemplates.sport || Object.values(packTemplates)[0];
+      : heroTemplates[activeHeroModel] || heroTemplates.race_car_01;
 
   const slots = envRef.current?.track?.startingSlots || trackConfig.startingSlots || [];
-  const allPackIds = useMemo(
-    () => CAR_PACK_MODELS.map((m) => m.id).filter((m) => m !== activeHeroModel),
-    [activeHeroModel]
-  );
   const rivalSlots = useMemo(() => {
-    const fallbackPool = Object.values(packTemplates);
     return slots
       .filter((s) => s.slot !== activeHeroSlot)
       .map((s, idx) => {
-        const modelId = allPackIds[idx % allPackIds.length];
         const tmpl =
-          activeHeroModel === 'f1_legacy' && legacyTemplates[s.slot]
+          activeBotModel === 'f1_legacy' && legacyTemplates[s.slot]
             ? legacyTemplates[s.slot]
-            : packTemplates[modelId] || fallbackPool[idx % Math.max(1, fallbackPool.length)];
-        return { idx, slot: s.slot, modelId, template: tmpl };
+            : botTemplates[activeBotModel] || botTemplates.subaru_wrx_sti;
+        return { idx, slot: s.slot, template: tmpl };
       });
-  }, [slots, activeHeroSlot, activeHeroModel, packTemplates, legacyTemplates, allPackIds]);
+  }, [slots, activeHeroSlot, activeBotModel, botTemplates, legacyTemplates]);
 
-  const ghostSlots = useMemo(() => [0, 1, 2, 3, 4], []);
+  const ghostSlots = useMemo(() => [0, 1, 2, 3], []);
   const isJapan = trackConfig.id === 'japan';
   const ringRadius = isJapan ? [0.28, 0.36] : [0.40, 0.50];
 
@@ -746,12 +899,12 @@ function RaceWorld({
     <>
       <color attach="background" args={['#0b1322']} />
       <fog attach="fog" args={['#0b1322', isJapan ? 78 : 36, isJapan ? 210 : 92]} />
-      <ambientLight intensity={isJapan ? 0.85 : 0.72} />
-      <hemisphereLight args={['#bae6fd', '#1e293b', 0.72]} />
+      <ambientLight intensity={isJapan ? 0.90 : 0.76} />
+      <hemisphereLight args={['#bae6fd', '#1e293b', 0.78]} />
       <directionalLight
         ref={dirLightRef}
         position={isJapan ? [82, 54, -22] : [18, 28, 16]}
-        intensity={1.45}
+        intensity={1.55}
         castShadow
         shadow-mapSize-width={2048}
         shadow-mapSize-height={2048}
@@ -774,9 +927,10 @@ function RaceWorld({
 
       {rivalSlots.map((r) => (
         <VehicleRig
-          key={`rival_${r.slot}_${trackConfig.id}`}
+          key={`rival_${r.slot}_${trackConfig.id}_${activeBotModel}`}
           template={r.template}
           carRefGetter={() => envRef.current?.rivals?.[r.idx]}
+          isTranslucentBot={activeBotModel !== 'f1_legacy'}
         />
       ))}
 
@@ -802,6 +956,8 @@ export function TrackCanvas({
   trackId = DEFAULT_TRACK_ID,
   heroSlot,
   heroCarModel = DEFAULT_CAR_MODEL,
+  botCarModel = DEFAULT_BOT_MODEL,
+  botOpacity = 0.30,
   cameraMode,
   showRays,
   showGhosts,
@@ -823,6 +979,8 @@ export function TrackCanvas({
           trackId={trackId}
           heroSlot={heroSlot}
           heroCarModel={heroCarModel}
+          botCarModel={botCarModel}
+          botOpacity={botOpacity}
           cameraMode={cameraMode}
           showRays={showRays}
           showGhosts={showGhosts}
@@ -836,4 +994,5 @@ export function TrackCanvas({
 }
 
 useGLTF.preload('/assets/kartrider_wkc_r07_japan.glb');
-useGLTF.preload('/assets/generic_passenger_car_pack.glb');
+useGLTF.preload('/assets/race_car_01.glb');
+useGLTF.preload('/assets/subaru_wrx_sti.glb');

@@ -4,28 +4,21 @@
  */
 
 export const CAR_PACK_MODELS = [
-  { id: 'sport', name: 'Sport GT', bodyMatch: 'sport body', colorHex: '#ef4444' },
-  { id: 'coupe', name: 'Apex Coupe', bodyMatch: 'coupe body', colorHex: '#22d3ee' },
-  { id: 'sedan', name: 'Touring Sedan', bodyMatch: 'sedan body', colorHex: '#3b82f6' },
-  { id: 'hatchback', name: 'Hot Hatch', bodyMatch: 'hatchback body', colorHex: '#f97316' },
-  { id: 'suv', name: 'Turbo SUV', bodyMatch: 'suv body', colorHex: '#eab308' },
-  { id: 'offroad', name: 'Rally 4x4', bodyMatch: 'offroad body', colorHex: '#a855f7' },
-  { id: 'pickup', name: 'Track Pickup', bodyMatch: 'pickup body', colorHex: '#10b981' },
-  { id: 'wagon', name: 'Estate Wagon', bodyMatch: 'wagon body', colorHex: '#ec4899' },
-  { id: 'compact', name: 'Sprint Compact', bodyMatch: 'compact body', colorHex: '#14b8a6' },
-  { id: 'minivan', name: 'Aero Van', bodyMatch: 'minivan body', colorHex: '#8b5cf6' },
+  { id: 'race_car_01', name: 'Race Car 01 (Main AI)', colorHex: '#22d3ee' },
+  { id: 'subaru_wrx_sti', name: 'Subaru WRX STI (Bot)', colorHex: '#3b82f6' },
 ];
 
 export const DEFAULT_TRACK_ID = 'japan';
-export const DEFAULT_CAR_MODEL = 'sport';
+export const DEFAULT_CAR_MODEL = 'race_car_01';
+export const DEFAULT_BOT_MODEL = 'subaru_wrx_sti';
 
 export const STUNT_STARTING_SLOTS = [
-  { slot: 1, carName: 'car 1_0', wheelName: 'wheel car_6', carModelId: 'coupe', x: -0.43, y: 0.61, z: 6.15, yaw: 0, colorHex: '#22d3ee', label: 'P1 (Pole L)' },
-  { slot: 2, carName: 'car 2_3', wheelName: 'wheel car.001_7', carModelId: 'hatchback', x: 0.56, y: 0.61, z: 7.78, yaw: 0, colorHex: '#f97316', label: 'P2 (Row 1 R)' },
-  { slot: 3, carName: 'car 3_1', wheelName: 'wheel car.002_8', carModelId: 'sport', x: -0.43, y: 0.61, z: 9.26, yaw: 0, colorHex: '#ef4444', label: 'P3 (Row 2 L)' },
-  { slot: 4, carName: 'car 4_2', wheelName: 'wheel car.003_9', carModelId: 'suv', x: 0.56, y: 0.61, z: 10.84, yaw: 0, colorHex: '#eab308', label: 'P4 (Row 2 R)' },
-  { slot: 5, carName: 'car 5_4', wheelName: 'wheel car.004_10', carModelId: 'offroad', x: -0.44, y: 0.61, z: 12.27, yaw: 0, colorHex: '#a855f7', label: 'P5 (Row 3 L)' },
-  { slot: 6, carName: 'car 6_5', wheelName: 'wheel car.005_11', carModelId: 'pickup', x: 0.57, y: 0.61, z: 13.89, yaw: 0, colorHex: '#10b981', label: 'P6 (Row 3 R)' },
+  { slot: 1, carName: 'car 1_0', wheelName: 'wheel car_6', carModelId: 'subaru_wrx_sti', x: -0.43, y: 0.61, z: 6.15, yaw: 0, colorHex: '#3b82f6', label: 'P1 (Pole L)' },
+  { slot: 2, carName: 'car 2_3', wheelName: 'wheel car.001_7', carModelId: 'subaru_wrx_sti', x: 0.56, y: 0.61, z: 7.78, yaw: 0, colorHex: '#60a5fa', label: 'P2 (Row 1 R)' },
+  { slot: 3, carName: 'car 3_1', wheelName: 'wheel car.002_8', carModelId: 'subaru_wrx_sti', x: -0.43, y: 0.61, z: 9.26, yaw: 0, colorHex: '#3b82f6', label: 'P3 (Row 2 L)' },
+  { slot: 4, carName: 'car 4_2', wheelName: 'wheel car.003_9', carModelId: 'race_car_01', x: 0.56, y: 0.61, z: 10.84, yaw: 0, colorHex: '#22d3ee', label: 'P4 (Row 2 R · AI)' },
+  { slot: 5, carName: 'car 5_4', wheelName: 'wheel car.004_10', carModelId: 'subaru_wrx_sti', x: -0.44, y: 0.61, z: 12.27, yaw: 0, colorHex: '#3b82f6', label: 'P5 (Row 3 L)' },
+  { slot: 6, carName: 'car 6_5', wheelName: 'wheel car.005_11', carModelId: 'subaru_wrx_sti', x: 0.57, y: 0.61, z: 13.89, yaw: 0, colorHex: '#60a5fa', label: 'P6 (Row 3 R)' },
 ];
 
 // Keep backward-compatible named export
@@ -152,28 +145,30 @@ export const TRACK_CONFIGS = {
     maxRayDist: 16.0,
     nearLookDist: 3.6,
     farLookDist: 8.8,
-    vehicleScale: 0.22,
+    vehicleScale: 0.215,
     physicsConfig: {
       gravity: 11.4,
-      mass: 1150,
-      maxEngineForce: 20500,
-      maxBrakeForce: 21500,
+      mass: 1220,
+      maxEngineForce: 21800,
+      maxBrakeForce: 23500,
       maxSpeed: 15.8,
       maxSteerAngle: 0.44,
       wheelbase: 0.58,
-      halfTrack: 0.19,
-      cgHeight: 0.19,
+      halfTrack: 0.195,
+      cgHeight: 0.20,
       aeroDragCoeff: 22.0,
-      aeroDownforceCoeff: 28.0,
+      aeroDownforceCoeff: 30.0,
       rollingResistance: 115.0,
       tireGripMu: 2.25,
-      cornerStiffnessF: 6.4,
-      cornerStiffnessR: 7.0,
-      carRadius: 0.21,
-      carCollisionRadius: 0.20,
-      wheelRadius: 0.075,
-      crashImpactSpeed: 2.35,
-      offTrackMargin: 0.26,
+      cornerStiffnessF: 6.5,
+      cornerStiffnessR: 7.1,
+      carRadius: 0.22,
+      carCollisionRadius: 0.22,
+      wheelRadius: 0.074,
+      crashImpactSpeed: 0.58,
+      carCrashImpulse: 0.65,
+      damageThreshold: 0.75,
+      offTrackMargin: 0.25,
       maxStepUp: 0.22,
     },
     rivalSpeedRange: [9.2, 13.8],
@@ -197,13 +192,13 @@ export const TRACK_CONFIGS = {
     maxRayDist: 12.0,
     nearLookDist: 2.8,
     farLookDist: 6.0,
-    vehicleScale: 0.23,
+    vehicleScale: 0.22,
     startingSlots: STUNT_STARTING_SLOTS,
     physicsConfig: {
       gravity: 11.4,
-      mass: 1150,
-      maxEngineForce: 18500,
-      maxBrakeForce: 18500,
+      mass: 1180,
+      maxEngineForce: 18800,
+      maxBrakeForce: 19200,
       maxSpeed: 13.8,
       maxSteerAngle: 0.40,
       wheelbase: 0.68,
@@ -218,7 +213,9 @@ export const TRACK_CONFIGS = {
       carRadius: 0.29,
       carCollisionRadius: 0.27,
       wheelRadius: 0.085,
-      crashImpactSpeed: 1.45,
+      crashImpactSpeed: 0.58,
+      carCrashImpulse: 0.65,
+      damageThreshold: 0.75,
       offTrackMargin: 0.28,
       maxStepUp: 0.35,
     },
@@ -385,25 +382,25 @@ export class RaceTrack {
   }
 
   generateGridSlots() {
-    // Place all 10 unique car models in a 2x5 staggered F1 grid cleanly inside Left grid tarmac (wkc_road15)
+    // 6-car staggered F1 grid cleanly spaced inside Left starting grid straight (wkc_road15)
+    // Giving solid physics clean clearance around race_car_01 + 5 translucent Subaru bots
     const slots = [];
-    for (let i = 0; i < CAR_PACK_MODELS.length; i++) {
-      const model = CAR_PACK_MODELS[i];
-      const backDist = 3.5 + i * 1.68;
+    for (let i = 0; i < 6; i++) {
+      const backDist = 3.8 + i * 2.55;
       const sideSign = i % 2 === 0 ? -1 : 1;
-      const latOff = sideSign * 0.56;
+      const latOff = sideSign * 0.66;
       const rowNum = Math.floor(i / 2) + 1;
       const sideLbl = sideSign < 0 ? 'L' : 'R';
       const smp = this.sampleAtS(this.totalLength - backDist);
       slots.push({
         slot: i + 1,
-        carModelId: model.id,
+        carModelId: i === 3 ? 'race_car_01' : 'subaru_wrx_sti',
         x: Number((smp.x + smp.nx * latOff).toFixed(2)),
         y: Number(smp.y.toFixed(2)),
         z: Number((smp.z + smp.nz * latOff).toFixed(2)),
         yaw: Math.atan2(-smp.tx, -smp.tz),
-        colorHex: model.colorHex,
-        label: i === 0 ? `P1 (Pole ${model.name})` : `P${i + 1} (Row ${rowNum} ${sideLbl})`,
+        colorHex: i === 3 ? '#22d3ee' : '#3b82f6',
+        label: i === 0 ? 'P1 (Pole L)' : `P${i + 1} (Row ${rowNum} ${sideLbl})`,
       });
     }
     return slots;

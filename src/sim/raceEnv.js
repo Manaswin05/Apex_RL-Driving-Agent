@@ -1,5 +1,5 @@
 import { computeVehicleSensors } from './sensors.js';
-import { CAR_PACK_MODELS, DEFAULT_CAR_MODEL } from './trackGeometry.js';
+import { DEFAULT_BOT_MODEL, DEFAULT_CAR_MODEL } from './trackGeometry.js';
 import {
   clamp,
   createInitialVehicleState,
@@ -22,6 +22,7 @@ export class RaceEnvironment {
     this.config = {
       heroSlot: config.heroSlot ?? 4,
       heroCarModel: config.heroCarModel ?? DEFAULT_CAR_MODEL,
+      botCarModel: config.botCarModel ?? DEFAULT_BOT_MODEL,
       rivalDifficulty: config.rivalDifficulty ?? 'pro',
       numGhostLearners: config.numGhostLearners ?? 4,
       evalDeterministic: config.evalDeterministic ?? false,
@@ -65,7 +66,7 @@ export class RaceEnvironment {
       this.config.heroCarModel || heroSpawn.carModelId
     );
 
-    const allPackIds = CAR_PACK_MODELS.map((m) => m.id).filter((m) => m !== this.config.heroCarModel);
+    const botModel = this.config.botCarModel || DEFAULT_BOT_MODEL;
 
     this.rivals = [];
     this.rivalPersonalities = [];
@@ -75,8 +76,6 @@ export class RaceEnvironment {
     for (let i = 0; i < slots.length; i++) {
       if (i === heroSlotIdx) continue;
       const sp = slots[i];
-      // Assign every rival a distinct model from CAR_PACK_MODELS when racing a 10-car pack
-      const modelId = allPackIds[rIdx % allPackIds.length];
       const car = createInitialVehicleState(
         `rival_${sp.slot}`,
         sp.slot,
@@ -85,13 +84,13 @@ export class RaceEnvironment {
         sp.z,
         sp.yaw,
         this.track,
-        modelId
+        botModel
       );
       this.rivals.push(car);
       const centerNorm = (rIdx - (totalRivals - 1) * 0.5) / Math.max(1, totalRivals * 0.5);
       this.rivalPersonalities.push({
-        speedScale: clamp(baseMult + centerNorm * 0.08, 0.62, 1.03),
-        laneOffset: (rIdx % 3 === 0 ? -0.28 : rIdx % 3 === 1 ? 0.28 : 0.0),
+        speedScale: clamp(baseMult + centerNorm * 0.05, 0.65, 1.01),
+        laneOffset: (rIdx % 2 === 0 ? -0.34 : 0.34),
       });
       rIdx++;
     }
@@ -190,7 +189,12 @@ export class RaceEnvironment {
         this.recoverRivalToTrack(rCar);
       }
     }
-    resolveCarToCarCollisions(raceCars, physCfg.carCollisionRadius ?? 0.22);
+    resolveCarToCarCollisions(
+      raceCars,
+      physCfg.carCollisionRadius ?? 0.22,
+      physCfg.carCrashImpulse ?? 0.65,
+      physCfg.damageThreshold ?? 0.75
+    );
 
     for (let g = 0; g < this.ghostStreams.length; g++) {
       const gs = this.ghostStreams[g];
@@ -304,8 +308,9 @@ export class RaceEnvironment {
     }
     stream.prevRank = car.rank;
 
-    if (car.lastImpactImpulse > 0.3 && !car.crashed) {
-      stepReward -= 2.0 * Math.min(3, car.lastImpactImpulse);
+    if (car.lastImpactImpulse > 0.14 && !car.crashed) {
+      // Strict penalty even for minor wall/car touches before reaching threshold
+      stepReward -= 12.0 * Math.min(1.5, car.lastImpactImpulse);
     }
 
     stepReward += terminalReward;
@@ -397,6 +402,7 @@ export class RaceEnvironment {
     const ahead = this.track.sampleAtS(car.trackS + lookDist);
 
     let avoidOffset = pers.laneOffset;
+    let leadBrakeMult = 1.0;
     const fx = -Math.sin(car.yaw);
     const fz = -Math.cos(car.yaw);
     const rx = Math.cos(car.yaw);
@@ -407,15 +413,18 @@ export class RaceEnvironment {
       const dx = other.x - car.x;
       const dz = other.z - car.z;
       const d = Math.hypot(dx, dz);
-      if (d < 2.2 && d > 1e-4) {
+      if (d < 2.6 && d > 1e-4) {
         const fwd = dx * fx + dz * fz;
         const side = dx * rx + dz * rz;
-        if (fwd > -0.3) {
-          avoidOffset -= Math.sign(side || 1) * 0.35 * (1 - d / 2.2);
+        if (fwd > 0.2 && Math.abs(side) < 0.52) {
+          leadBrakeMult = Math.min(leadBrakeMult, clamp(d / 2.0, 0.35, 1.0));
+        }
+        if (fwd > -0.25) {
+          avoidOffset -= Math.sign(side || 1) * 0.42 * (1 - d / 2.6);
         }
       }
     }
-    const safeOffsetLimit = Math.max(0.18, ahead.halfWidth - 0.52);
+    const safeOffsetLimit = Math.max(0.18, ahead.halfWidth - 0.45);
     avoidOffset = clamp(avoidOffset, -safeOffsetLimit, safeOffsetLimit);
 
     let onRampApproach = false;
@@ -445,13 +454,14 @@ export class RaceEnvironment {
       }
     } else {
       if (turnAngle > 0.55) {
-        targetSpeed = clamp(6.0 * pers.speedScale, 4.8, 6.8);
+        targetSpeed = clamp(5.6 * pers.speedScale, 4.5, 6.4);
       } else if (turnAngle > 0.30) {
-        targetSpeed = clamp(8.6 * pers.speedScale, 6.8, 9.6);
+        targetSpeed = clamp(8.2 * pers.speedScale, 6.4, 9.2);
       } else if (turnAngle > 0.14) {
-        targetSpeed = clamp(11.4 * pers.speedScale, 8.8, 12.6);
+        targetSpeed = clamp(11.0 * pers.speedScale, 8.4, 12.0);
       }
     }
+    targetSpeed *= leadBrakeMult;
 
     const speedErr = targetSpeed - car.forwardSpeed;
     return {
@@ -474,6 +484,7 @@ export class RaceEnvironment {
     car.crashed = false;
     car.offTrack = false;
     car.stallTimer = 0;
+    car.damage = 0;
   }
 
   updateStandings() {
